@@ -1,0 +1,26 @@
+# Dependencies / build output
+node_modules/
+client/dist/
+client/dist-cvm/
+server/dist/
+server/.generated/
+*.tsbuildinfo
+.space-build/
+.bun-cache/
+
+# Runtime data — never commit (private generations, settings, blobs)
+app.db
+app.db-shm
+app.db-wal
+blobs/
+space_data/
+.harness/
+
+# Audit snapshots (contain gallery data)
+audits/
+
+# Secrets / local config
+.env
+.env.*
+*.key
+*.pem

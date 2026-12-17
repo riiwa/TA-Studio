@@ -1,0 +1,112 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+}
+
+/* TensorArt-style dark workspace, both color schemes (reference is dark). */
+:root {
+  color-scheme: dark;
+  --bg: #121212;
+  --surface: #1e1e1e;
+  --surface2: #2b2b2b;
+  --surface3: #3f3f3f;
+  --text: #f5f5f5;
+  --dim: #a3a3a3;
+  --border: #3a3a3a;
+  --accent: #14b8a6;
+  --accent2: #60a5fa;
+  --on-accent: #ffffff;
+  --danger: #f87171;
+  --radius: 14px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.75rem;
+  }
+  body { background: var(--bg); }
+  input[type="range"] { accent-color: var(--accent); min-height: 1.5rem; }
+  select, input[type="text"], input[type="number"], textarea {
+    background: var(--surface3);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    color: var(--text);
+    padding: 0.45rem 0.65rem;
+    font-size: 14px;
+    width: 100%;
+  }
+  select:focus, input:focus, textarea:focus {
+    outline: 2px solid var(--accent2);
+    outline-offset: 0;
+  }
+}
+
+/* No tap-highlight flash on touch — it read as a colour flicker when
+   opening the toolbar menus. */
+button { -webkit-tap-highlight-color: transparent; }
+
+/* Toolbar dropdowns (View / More) appear instantly, in place, at full
+   opacity — no fade, scale, or settle. Any open animation read as a
+   flicker / flash / jump at the trigger, so the menu is simply there,
+   stable, on the first click. The menu is portalled to
+   document.body, above the page, and sits on its own composited
+   layer, so hovering outside the open menu — over the inert
+   click-away layer — never repaints, transitions, or changes the
+   menu's colour or position. */
+.toolbar-menu {
+  animation: none;
+  transition: none;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+/* Dropdown menus: never wider than the viewport, item text wraps
+   instead of being clipped at the panel/window edge. */
+[role="menu"] { max-width: calc(100vw - 1rem); }
+[role="menu"] [role="menuitem"] {
+  white-space: normal;
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-align: left;
+}
+
+.generate-btn {
+  background: linear-gradient(90deg, #6366f1 0%, #3b82f6 45%, #22d3ee 75%, #34d399 100%);
+  color: #fff;
+  font-weight: 600;
+}
+.generate-btn:disabled { opacity: 0.55; }
+
+.masonry { columns: 2; column-gap: 0.75rem; }
+@media (min-width: 768px) { .masonry { columns: 3; } }
+@media (min-width: 1280px) { .masonry { columns: 4; } }
+.masonry > * { break-inside: avoid; margin-bottom: 0.75rem; }
+
+/* Mobile: no horizontal overflow, no iOS input zoom, touch-sized controls.
+   overflow-anchor off: browser scroll anchoring was shifting the page
+   when images loaded / the prompt collapsed above the viewport, which
+   read as scroll glitching/jumping. */
+html, body { max-width: 100%; overflow-x: clip; overflow-anchor: none; }
+img, video { max-width: 100%; }
+@media (max-width: 640px) {
+  select, input[type="text"], input[type="number"], textarea { font-size: 16px; }
+  .masonry { columns: 2; }
+}

@@ -1,0 +1,8 @@
+{
+  "description": "A TensorArt image and video generation studio, with a gallery to manage generated outputs.",
+  "entry": "client/dist/index.html",
+  "name": "TA Studio",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "tensorart-studio"
+}
