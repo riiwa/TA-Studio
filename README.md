@@ -138,9 +138,13 @@ and server-side storage. The API flow is identical:
 static/ta-studio.html   Static version — single self-contained file, all 35 tools
 static/test-static.mjs   Node tests for the static version (script compiles,
                          35 tools, PNG parser, IndexedDB wiring, no secrets);
-                         run with `node static/test-static.mjs`, also run by
-                         GitHub Actions on every push touching static/
-.github/workflows/  test-static.yml — GitHub Actions workflow for the above
+                         run with `node static/test-static.mjs`. A GitHub
+                         Actions workflow (`.github/workflows/test-static.yml`,
+                         same command) is ready in `static/test-static.mjs`'s
+                         header note — add it via the GitHub web UI, since the
+                         token used to push this repo lacks the `workflow`
+                         scope and GitHub refuses workflow files pushed
+                         from the command line with it.
 client/src/        React app (App.tsx, tools.ts — the 35-tool catalog, viewer)
 client/src/assets/ TA logo SVG
 server/src/        actions.ts (all Studio actions; HISTORY array seeds imports), schema.ts, pngMetadata.ts
