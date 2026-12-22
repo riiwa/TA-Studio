@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TA Studio — Static</title>
+<style>
+:root{color-scheme:dark;--bg:#121212;--surface:#1e1e1e;--surface2:#2b2b2b;--surface3:#3f3f3f;--text:#f5f5f5;--dim:#a3a3a3;--border:#3a3a3a;--accent:#14b8a6;--accent2:#60a5fa;--danger:#f87171;--radius:14px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;gap:12px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--bg);z-index:5;flex-wrap:wrap}
+header h1{font-size:18px;margin:0}
+header h1 span{color:var(--accent)}
+header .tag{color:var(--dim);font-size:12px}
+.keybox{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.keybox input[type=password],.keybox input[type=text]{width:280px;max-width:60vw}
+input,select,textarea{background:var(--surface3);border:1px solid var(--border);border-radius:10px;color:var(--text);padding:.45rem .65rem;font-size:14px}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--accent2);outline-offset:0}
+textarea{width:100%;min-height:96px;resize:vertical;font:inherit}
+button{background:var(--surface3);border:1px solid var(--border);color:var(--text);border-radius:10px;padding:.5rem .9rem;cursor:pointer;font-size:14px;min-height:2.5rem}
+button:hover{border-color:var(--accent2)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button.blue{background:var(--accent2);border-color:var(--accent2);color:#fff;font-weight:600}
+button.danger{color:var(--danger)}
+button:disabled{opacity:.45;cursor:not-allowed}
+main{display:grid;grid-template-columns:minmax(320px,460px) 1fr;gap:16px;padding:16px;align-items:start}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px;margin-bottom:14px}
+.card h2{font-size:15px;margin:0 0 10px}
+label{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>*{flex:1;min-width:0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.note{font-size:12px;color:var(--dim)}
+.warn{font-size:12px;color:#fbbf24}
+.err{font-size:13px;color:var(--danger);white-space:pre-wrap}
+.ok{font-size:13px;color:#34d399}
+.muted{color:var(--dim)}
+.toolgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.tool{border:1px solid var(--border);border-radius:10px;padding:8px;cursor:pointer;background:var(--surface2);text-align:left}
+.tool.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.tool b{display:block;font-size:13px}
+.tool span{font-size:12px;color:var(--dim)}
+.tool .cost{color:var(--accent2);font-size:12px}
+.chip{display:inline-block;background:var(--surface3);border-radius:999px;padding:2px 8px;font-size:12px;margin:2px 4px 2px 0}
+.refs{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.ref{position:relative;width:96px}
+.ref img,.ref video{width:96px;height:96px;object-fit:cover;border-radius:8px;display:block}
+.ref button{position:absolute;top:2px;right:2px;min-height:0;padding:2px 7px;font-size:12px}
+.ref .tag{position:absolute;left:2px;bottom:2px;background:rgba(0,0,0,.7);border-radius:6px;padding:0 5px;font-size:11px}
+#gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+.gitem{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.gitem .thumb{aspect-ratio:auto;width:100%;display:block;cursor:pointer;background:#000}
+.gitem img,.gitem video{width:100%;display:block}
+.gitem .meta{padding:8px;font-size:12px}
+.gitem .meta p{margin:0 0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gitem .acts{display:flex;gap:4px;flex-wrap:wrap}
+.gitem .acts button{min-height:0;padding:3px 8px;font-size:12px}
+.viewtabs{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
+#viewer{position:fixed;inset:0;background:rgba(0,0,0,.92);display:none;flex-direction:column;z-index:50}
+#viewer.open{display:flex}
+#viewer .bar{display:flex;gap:8px;align-items:center;padding:10px;flex-wrap:wrap}
+#viewer .bar .pct{min-width:52px;text-align:center}
+#viewer .stage{flex:1;overflow:hidden;display:flex;align-items:center;justify-content:center;touch-action:none}
+#viewer .stage img,#viewer .stage video{max-width:none;max-height:none;transform-origin:center}
+#quoteBox{border:1px solid var(--accent2);border-radius:10px;padding:10px;margin-top:10px;display:none}
+#quoteBox.show{display:block}
+details{margin-top:8px}
+summary{cursor:pointer;color:var(--dim)}
+.lora{display:flex;gap:6px;margin-top:6px}
+.lora input:first-child{flex:2}
+footer{padding:16px;color:var(--dim);font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>TA Studio <span>· static</span></h1>
+  <span class="tag">35 TensorArt tools · quote-first · plain build, no presets</span>
+  <div class="keybox">
+    <input id="apiKey" type="password" placeholder="TensorArt access key (ak_tensor_…)" autocomplete="off">
+    <button id="saveKey" type="button">Save key</button>
+    <button id="clearKey" type="button" class="danger">Forget</button>
+  </div>
+</header>
+<main>
+  <section id="workspace">
+    <div class="card">
+      <h2>Workspace</h2>
+      <p class="note">Your key is stored <b>only</b> in this browser's localStorage, on your own device. It is sent only to <code>openapi.tensor.art</code> — nowhere else. Prompts are used exactly as written; nothing is softened or censored.</p>
+      <div id="keyState" class="note"></div>
+      <label>Tool group</label>
+      <div class="row" id="groupTabs" role="tablist"></div>
+      <label>Tool</label>
+      <div class="toolgrid" id="toolGrid"></div>
+      <p class="note" id="toolBlurb"></p>
+      <label for="prompt">Prompt</label>
+      <textarea id="prompt" placeholder="Describe the image / video…"></textarea>
+      <div id="negWrap">
+        <label for="negative">Negative prompt</label>
+        <textarea id="negative" rows="2" placeholder="What to avoid…"></textarea>
+      </div>
+      <div id="refWrap" style="display:none">
+        <label>Reference files <span id="refHint" class="muted"></span></label>
+        <input id="refFiles" type="file" multiple>
+        <div class="refs" id="refList"></div>
+      </div>
+      <div id="settings"></div>
+      <div class="row" style="margin-top:14px">
+        <button id="quoteBtn" type="button" class="blue" style="display:none">Get quote</button>
+        <button id="genBtn" type="button" class="primary">Generate</button>
+        <button id="resetBtn" type="button">Reset</button>
+      </div>
+      <div id="quoteBox"></div>
+      <div id="status" style="margin-top:10px"></div>
+    </div>
+    <div class="card">
+      <h2>How this page talks to TensorArt</h2>
+      <p class="note">Direct browser calls to <code>https://openapi.tensor.art/openworks/v1</code> with your key as the <code>Echo-Access-Key</code> header:</p>
+      <ol class="note">
+        <li><code>POST file/upload</code> — get a presigned URL, PUT each reference file, use the returned <code>displayUrl</code>.</li>
+        <li><code>POST task/quote</code> — quote-required tools only. Shows exact credits + canvas, you confirm.</li>
+        <li><code>POST task</code> — create, with <code>confirmedQuote</code> when quoted.</li>
+        <li><code>POST task/query</code> — poll every 5s until <code>FINISH</code> / <code>EXCEPTION</code>.</li>
+      </ol>
+      <p class="note">Outputs are signed TensorArt URLs — they expire. Download the files you want to keep; the gallery below stores URLs + prompts in this browser only.</p>
+    </div>
+  </section>
+  <section id="gallerySec">
+    <div class="card">
+      <div class="viewtabs">
+        <h2 style="margin:0">Gallery</h2>
+        <span class="note" id="galCount"></span>
+        <span style="flex:1"></span>
+        <button id="clearGallery" type="button" class="danger">Clear gallery</button>
+      </div>
+      <div id="gallery"></div>
+      <p class="note" id="galEmpty">Nothing generated yet in this browser. Pick a tool, write a prompt, generate.</p>
+    </div>
+  </section>
+</main>
+<div id="viewer" role="dialog" aria-label="Full-screen viewer">
+  <div class="bar">
+    <button id="vClose" type="button">✕ Close</button>
+    <button id="vZoomOut" type="button">−</button>
+    <span class="pct" id="vPct">100%</span>
+    <button id="vZoomIn" type="button">+</button>
+    <button id="vRotL" type="button">⟲</button>
+    <button id="vRotR" type="button">⟳</button>
+    <button id="vFit" type="button">Fit</button>
+    <button id="v100" type="button">100%</button>
+    <button id="vReset" type="button">Reset</button>
+    <span class="note" id="vInfo"></span>
+  </div>
+  <div class="stage" id="vStage"></div>
+</div>
+<footer>TA Studio (static) — MIT. Tool list and defaults follow <a href="https://github.com/Tensor-Art/tensorart-skills" style="color:var(--accent2)">Tensor-Art/tensorart-skills</a> (tensorart-generate, commit d1922ef, REQ-252) and the live <code>tool/list</code> catalog (35 tools).</footer>
+<script>
+"use strict";
+/* TA Studio static — single file, no build step, no dependencies.
+   API: https://openapi.tensor.art/openworks/v1, auth header Echo-Access-Key.
+   Key lives only in this browser's localStorage. No presets, no seeded data. */
+const API_BASE = "https://openapi.tensor.art/openworks/v1";
+const LS_KEY = "ta-studio-static-key";
+const LS_GAL = "ta-studio-static-gallery";
+const LS_FORM = "ta-studio-static-form";
+const DIT = ["euler","euler_ancestral","heun","heunpp2","dpm_2","dpm_2_ancestral","lms","dpm_fast","dpm_adaptive","dpmpp_2s_ancestral","dpmpp_sde_gpu","dpmpp_2m","dpmpp_2m_sde_gpu","dpmpp_3m_sde_gpu","ddpm","lcm","restart","ddim","uni_pc","uni_pc_bh2","res_multistep","er_sde"];
+const UNET = [...DIT.slice(0,17),"euler_dy","euler_smea_dy",...DIT.slice(17)];
+const SCHED = ["normal","karras","sgm_uniform","exponential","simple","ddim_uniform","beta","linear_quadratic"];
+const MOSS_S = ["er_sde","euler","heun","heunpp2","exp_heun_2_x0","dpmpp_sde","dpmpp_2m_sde"];
+const MOSS_SCH = ["simple","sgm_uniform","beta","normal","linear_quadratic"];
+const SMART_ASPECTS = ["auto","21:9","16:9","4:3","3:2","1:1","9:16","3:4","2:3","5:4","4:5"];
+const IMG_ACCEPT = "image/png,image/jpeg,image/webp";
+/* Tool catalog — same 35 tools, names, defaults, enums and costs as the
+   fullstack version (client/src/tools.ts), verified via live tool/list. */
+const TOOLS = [
+{name:"community_text2image",label:"Community Checkpoint",group:"Text2Img",kind:"image",cost:1.0,quote:true,variant:"community",blurb:"Any published checkpoint by version ID — SD 1.5, SDXL, Illustrious, Pony, KREA_2, FLUX, Qwen-Image-2.1, MOSS, Z-Image, Anima. Full control + LoRAs."},
+{name:"text2image_krea_2",label:"Krea 2 / Turbo",group:"Text2Img",kind:"image",cost:0.8,quote:false,variant:"presetWH",blurb:"Official Krea-2 Turbo preset, 8 steps, CFG 1.",options:{sampler:DIT,scheduler:SCHED,negative:true,seed:true,shift:"model"},defaults:{sampler:"euler",scheduler:"simple",width:768,height:1152}},
+{name:"text2image_qwen_image_21",label:"Qwen-Image 2.1",group:"Text2Img",kind:"image",cost:2.0,quote:false,variant:"presetWH",blurb:"Qwen-Image-2.1 preset, 25 steps, CFG 1. Negative prompt not supported at CFG 1.",options:{sampler:DIT,scheduler:SCHED,seed:true},defaults:{sampler:"euler",scheduler:"simple",width:1024,height:1024}},
+{name:"text2image_qwen_image_21_turbo",label:"Qwen-Image 2.1 Turbo",group:"Text2Img",kind:"image",cost:0.8,quote:false,variant:"presetWH",blurb:"Fast 8-step Qwen-Image 2.1 Turbo (int8), CFG 1. Negative prompt not supported at CFG 1. Size 32–2048 per side, multiple of 32, max area 4,194,304 px.",options:{sampler:DIT,scheduler:SCHED,seed:true},defaults:{sampler:"dpmpp_sde_gpu",scheduler:"linear_quadratic",width:1024,height:1024,steps:8,cfg:1}},
+{name:"text2image_moss_image_sft",label:"MOSS-Image-SFT",group:"Text2Img",kind:"image",cost:2.5,quote:false,variant:"presetWH",blurb:"MOSS-Image-SFT preset, 25 steps, CFG 2.5.",options:{sampler:MOSS_S,scheduler:MOSS_SCH,negative:true,seed:true,shift:"moss"},defaults:{sampler:"er_sde",scheduler:"simple",width:1024,height:1024,shift:5}},
+{name:"text2image_minimax_h3_image",label:"MiniMax-H3 Image",group:"Text2Img",kind:"image",cost:7.0,quote:false,variant:"presetWH",blurb:"MiniMax-H3 image model, locked euler/simple sampling.",defaults:{width:1024,height:1024}},
+{name:"photoreal_studio_z_image",label:"Photoreal Studio · Z-Image",group:"Text2Img",kind:"image",cost:0.36,quote:false,variant:"presetWH",hasCount:true,blurb:"Z-Image-Turbo photoreal preset. Cheapest option.",options:{sampler:DIT,scheduler:SCHED,negative:true,seed:true},defaults:{sampler:"dpmpp_2m",scheduler:"sgm_uniform",width:768,height:1152}},
+{name:"anime_lab_wai_illustrious",label:"Anime Lab · WAI Illustrious",group:"Text2Img",kind:"image",cost:1.33,quote:false,variant:"presetWH",hasCount:true,blurb:"Illustrious anime preset.",options:{sampler:UNET,scheduler:SCHED,negative:true,seed:true},defaults:{sampler:"euler_ancestral",scheduler:"normal",width:832,height:1216}},
+{name:"oc_character_illustration",label:"OC Character Illustration",group:"Text2Img",kind:"image",cost:1.0,quote:false,variant:"presetWH",hasCount:true,blurb:"Illustrious semi-realistic character preset.",options:{sampler:UNET,scheduler:SCHED,negative:true,seed:true},defaults:{sampler:"dpmpp_2s_ancestral",scheduler:"karras",width:832,height:1216}},
+{name:"strong_text2image_nano_banana2",label:"Nano Banana 2",group:"Text2Img",kind:"image",cost:54.2,quote:false,variant:"smart",blurb:"Simple API model — prompt, size, aspect. No settings panel.",selects:[{key:"size",label:"Size",values:["1K","2K","4K"],def:"1K"},{key:"aspect",label:"Aspect",values:SMART_ASPECTS,def:"auto"}],defaults:{aspect:"auto",size:"1K"}},
+{name:"strong_text2image_wan27",label:"Wan 2.7 Image",group:"Text2Img",kind:"image",cost:11.0,quote:false,variant:"smart",blurb:"Simple API model — prompt, size, aspect.",selects:[{key:"size",label:"Size",values:["1K","2K"],def:"1K"},{key:"aspect",label:"Aspect",values:[...SMART_ASPECTS,"Keep"],def:"auto"}],defaults:{aspect:"auto",size:"1K"}},
+{name:"community_img2img",label:"Community Checkpoint Img2Img",group:"Img2Img",kind:"image",cost:1.0,quote:true,variant:"community",blurb:"Restyle a source image with any published checkpoint + LoRAs. Qwen-Image-2.1 checkpoints are rejected here — use Edit.",refs:{min:1,max:1,accept:IMG_ACCEPT,label:"Source image"},defaults:{width:768,height:1344,steps:10,denoise:0.65}},
+{name:"image_edit_qwen_image_21",label:"Qwen-Image 2.1 Edit",group:"Edit",kind:"image",cost:3.0,quote:true,variant:"qwenEdit",blurb:"Instruction editing with 1–10 reference images. Refer to them as <image1>, <image2>… Output keeps the first image's aspect ratio.",refs:{min:1,max:10,accept:IMG_ACCEPT,label:"Reference images"},defaults:{steps:25,cfg:1,sampler:"euler",scheduler:"simple",resolution:"1MP"}},
+{name:"image_edit_qwen_image_21_turbo",label:"Qwen-Image 2.1 Turbo Edit",group:"Edit",kind:"image",cost:1.2,quote:true,variant:"qwenEdit",blurb:"Fast 8-step multi-image editing, Qwen-Image 2.1 Turbo (int8). 1–10 ordered images — refer to them as <image1>, <image2>… Output keeps Image 1's aspect ratio (EXIF-corrected), snapped to a 32px grid. Quote confirms exact credits and canvas size.",refs:{min:1,max:10,accept:IMG_ACCEPT,label:"Reference images"},defaults:{steps:8,cfg:1,sampler:"dpmpp_sde_gpu",scheduler:"linear_quadratic",resolution:"1MP"}},
+{name:"smart_edit_nano_banana2",label:"Nano Banana 2 Edit",group:"Edit",kind:"image",cost:54.2,quote:false,variant:"smart",blurb:"Simple API edit — image slot, prompt, size.",refs:{min:1,max:10,accept:IMG_ACCEPT,label:"Source images"},selects:[{key:"aspect",label:"Aspect",values:SMART_ASPECTS,def:"auto"},{key:"size",label:"Size",values:["1K","2K","4K"],def:"1K"}],defaults:{aspect:"auto",size:"1K"}},
+{name:"smart_edit_wan27",label:"Wan 2.7 Edit",group:"Edit",kind:"image",cost:11.0,quote:false,variant:"smart",blurb:"Simple API edit — image slot, prompt, size.",refs:{min:1,max:10,accept:IMG_ACCEPT,label:"Source images"},selects:[{key:"aspect",label:"Aspect",values:["Keep",...SMART_ASPECTS.filter(a=>a!=="auto")],def:"Keep"},{key:"size",label:"Size",values:["1K","2K"],def:"1K"}],defaults:{aspect:"Keep",size:"1K"}},
+{name:"smart_edit_wan27_pro",label:"Wan 2.7 Edit Pro",group:"Edit",kind:"image",cost:28.0,quote:false,variant:"smart",blurb:"Simple API edit, pro tier — image slot, prompt, size.",refs:{min:1,max:10,accept:IMG_ACCEPT,label:"Source images"},selects:[{key:"aspect",label:"Aspect",values:["Keep",...SMART_ASPECTS.filter(a=>a!=="auto")],def:"Keep"},{key:"size",label:"Size",values:["1K","2K"],def:"1K"}],defaults:{aspect:"Keep",size:"1K"}},
+{name:"three_view_flux_kontext",label:"Three-View · FLUX Kontext",group:"Edit",kind:"image",cost:4.0,quote:false,variant:"refOnly",blurb:"Character three-view sheet from one image.",refs:{min:1,max:1,accept:IMG_ACCEPT,label:"Character image"}},
+{name:"oc_garment_template",label:"OC Garment Template",group:"Edit",kind:"image",cost:2.5,quote:false,variant:"garment",blurb:"Garment template from reference images.",refs:{min:1,max:10,accept:IMG_ACCEPT,label:"Garment images"}},
+{name:"reference2video_minimax_h3",label:"MiniMax-H3 Reference to Video",group:"Video",kind:"video",cost:20.0,quote:true,variant:"h3",blurb:"Reference images/video/audio drive the clip. Tag them <Picture 1>, <Video 1>, <Audio 1> in the prompt.",refs:{min:1,max:12,accept:IMG_ACCEPT+",video/mp4,video/quicktime,audio/mpeg,audio/wav",label:"Reference media",media:true},defaults:{resolution:"768p",aspect:"16:9",duration:"5",steps:15,mode:"NORMAL"}},
+{name:"image2video_minimax_h3",label:"MiniMax-H3 Image to Video",group:"Video",kind:"video",cost:20.0,quote:true,variant:"h3",blurb:"First frame, last frame, or both — H3 animates between them.",refs:{min:1,max:2,accept:IMG_ACCEPT,label:"First / last frame"},defaults:{resolution:"768p",aspect:"16:9",duration:"5",steps:15,mode:"NORMAL"}},
+{name:"text2video_minimax_h3",label:"MiniMax-H3 Text to Video",group:"Video",kind:"video",cost:20.0,quote:true,variant:"h3",blurb:"Text-to-video, 4–15s, 480p / 768p / 1080p, 24 fps.",defaults:{resolution:"768p",aspect:"16:9",duration:"5",steps:15,mode:"NORMAL"}},
+{name:"text2video_wan22",label:"Wan 2.2 Text to Video",group:"Video",kind:"video",cost:18.32,quote:false,variant:"videoSimple",blurb:"720p, 3–5 seconds.",selects:[{key:"duration",label:"Duration",values:["3","4","5"],def:"5"},{key:"ratio",label:"Ratio · 720p",values:["9:16-921600","1:1-921600","16:9-921600"],def:"9:16-921600"}]},
+{name:"image2video_wan22",label:"Wan 2.2 Image to Video",group:"Video",kind:"video",cost:18.32,quote:false,variant:"videoSimple",blurb:"Animate a first frame, 3–8 seconds.",refs:{min:1,max:1,accept:IMG_ACCEPT,label:"First frame"},selects:[{key:"duration",label:"Duration",values:["3","4","5","6","7","8"],def:"5"}]},
+{name:"text2video_wan27",label:"Wan 2.7 Text to Video",group:"Video",kind:"video",cost:193.0,quote:false,variant:"videoSimple",blurb:"720p / 1080p, 2–15 seconds. Expensive — check the cost before generating.",selects:[{key:"aspect",label:"Aspect",values:["16:9","4:3","1:1","9:16","3:4"],def:"9:16"},{key:"size",label:"Size",values:["720P","1080P"],def:"720P"},{key:"duration",label:"Duration (s)",values:["2","3","4","5","6","7","8","9","10","12","15"],def:"5"}],defaults:{aspect:"9:16",size:"720P"}},
+{name:"image2video_wan27",label:"Wan 2.7 Image to Video",group:"Video",kind:"video",cost:193.0,quote:false,variant:"videoSimple",blurb:"720p / 1080p, 2–15 seconds. Expensive — check the cost before generating.",refs:{min:1,max:10,accept:IMG_ACCEPT,label:"Source images"},selects:[{key:"size",label:"Size",values:["720P","1080P"],def:"720P"},{key:"duration",label:"Duration (s)",values:["2","3","4","5","6","7","8","9","10","12","15"],def:"5"}],defaults:{size:"720P"}},
+{name:"image2video_wan25",label:"Wan 2.5 Image to Video",group:"Video",kind:"video",cost:193.0,quote:false,variant:"videoSimple",blurb:"5 or 10 seconds. Expensive — check the cost before generating.",refs:{min:1,max:1,accept:IMG_ACCEPT,label:"First frame"},selects:[{key:"duration",label:"Duration",values:["5","10"],def:"5"}]},
+{name:"text2video_ltx23",label:"LTX 2.3 Text to Video",group:"Video",kind:"video",cost:15.0,quote:false,variant:"videoSimple",blurb:"480p / 720p, 3–10 seconds.",selects:[{key:"ratio",label:"Ratio · resolution",values:["9:16-921600","16:9-921600","1:1-921600","9:16-399360","16:9-399360","1:1-399360"],def:"9:16-921600"},{key:"duration",label:"Duration",values:["3","4","5","6","7","8","9","10"],def:"5"}]},
+{name:"image2video_ltx23",label:"LTX 2.3 Image to Video",group:"Video",kind:"video",cost:15.0,quote:false,variant:"videoSimple",blurb:"480p / 720p, 3–10 seconds, or keep the source ratio.",refs:{min:1,max:1,accept:IMG_ACCEPT,label:"First frame"},selects:[{key:"ratio",label:"Ratio · resolution",values:["keep-921600","9:16-921600","16:9-921600","1:1-921600","keep-399360","9:16-399360","16:9-399360","1:1-399360"],def:"keep-921600"},{key:"duration",label:"Duration",values:["3","4","5","6","7","8","9","10"],def:"5"}],defaults:{ratio:"keep-921600"}},
+{name:"background_remover",label:"Background Remover",group:"Utilities",kind:"image",cost:0.9,quote:false,variant:"refOnly",blurb:"Returns a mask plus the cut-out subject PNG.",refs:{min:1,max:1,accept:IMG_ACCEPT,label:"Source image"}},
+{name:"image_upscaler",label:"Image Upscaler",group:"Utilities",kind:"image",cost:7.6,quote:false,variant:"refOnly",blurb:"Upscale one image.",refs:{min:1,max:1,accept:IMG_ACCEPT,label:"Source image"}},
+{name:"extend_image_sd15",label:"Extend Image · SD1.5",group:"Utilities",kind:"image",cost:1.7,quote:false,variant:"extend",blurb:"Outpaint by pixels on each side.",refs:{min:1,max:1,accept:IMG_ACCEPT,label:"Source image"}},
+{name:"live_wallpaper",label:"Live Wallpaper",group:"Utilities",kind:"video",cost:27.45,quote:false,variant:"wallpaper",blurb:"Turn a still into a looping wallpaper video.",refs:{min:1,max:1,accept:IMG_ACCEPT,label:"Source image"},selects:[{key:"ratio",label:"Ratio",values:["1","2","3"],def:"1"}]},
+{name:"old_photo_restore",label:"Old Photo Restore",group:"Utilities",kind:"image",cost:4.5,quote:false,variant:"refOnly",blurb:"Restore an old or damaged photo.",refs:{min:1,max:1,accept:IMG_ACCEPT,label:"Source image"}},
+{name:"watermark_remove",label:"Watermark Remove",group:"Utilities",kind:"image",cost:2.0,quote:false,variant:"refOnly",blurb:"Returns a before/after comparison plus the cleaned result.",refs:{min:1,max:1,accept:IMG_ACCEPT,label:"Source image"}},
+];
+const GROUPS = ["Text2Img","Img2Img","Edit","Video","Utilities"];
+const MAX_LORAS_IMAGE = 6, MAX_LORAS_VIDEO = 3;
+
+/* ---- form state ---- */
+const DEFAULT_FORM = {prompt:"",negative:"",checkpointId:"",checkpointName:"",width:1024,height:1024,count:1,steps:8,cfg:1,sampler:"euler",scheduler:"simple",seed:"",shift:1,denoise:0.75,loras:[],resolution:"768p",aspect:"16:9",size:"1K",duration:"5",ratio:"9:16-921600",mode:"NORMAL",extendLeft:"256",extendTop:"0",extendRight:"256",extendBottom:"0",feather:"32",garmentSize:"1024x1024",garmentQuality:"standard"};
+let form = loadForm();
+let refs = []; // {file, name, type, previewUrl, uploadedUrl}
+let curTool = TOOLS.find(t=>t.name==="text2image_qwen_image_21_turbo") || TOOLS[0];
+let curGroup = "Text2Img";
+let pendingQuote = null; // {confirmation, credits, detail}
+let gallery = loadGallery();
+function loadForm(){ try{ const s = JSON.parse(localStorage.getItem(LS_FORM)||"null"); if(s && typeof s==="object") return {...DEFAULT_FORM, ...s, loras: Array.isArray(s.loras)?s.loras:[]}; }catch(e){} return {...DEFAULT_FORM, loras:[]}; }
+function saveForm(){ try{ localStorage.setItem(LS_FORM, JSON.stringify({...form, prompt: form.prompt, negative: form.negative})); }catch(e){} }
+function loadGallery(){ try{ return JSON.parse(localStorage.getItem(LS_GAL)||"[]"); }catch(e){ return []; } }
+function saveGallery(){ try{ localStorage.setItem(LS_GAL, JSON.stringify(gallery)); }catch(e){} }
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if(cls) n.className = cls; if(text!=null) n.textContent = text; return n; };
+function esc(s){ return String(s??"").replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+/* Prompts are sent exactly as the user wrote them for display; the wire copy
+   is normalized (newlines/tabs to spaces, quotes to apostrophes, backslash
+   to slash) exactly like scripts/ta_job.py — the API rejects raw escapes. */
+function clean(v){
+  if(typeof v==="string") return v.replace(/[\r\n\t\f\v]+/g," ").replace(/"/g,"'").replace(/\\/g,"/").replace(/[^\x20-\x7E\u00A0-\uFFFF]/g,"");
+  if(Array.isArray(v)) return v.map(clean);
+  if(v && typeof v==="object"){ const o={}; for(const k of Object.keys(v)) o[k]=clean(v[k]); return o; }
+  return v;
+}
+function seedValue(){ const n = Number(form.seed); return form.seed.trim()!=="" && Number.isInteger(n) && n>=0 ? n : -1; }
+function cleanLoras(max){ return form.loras.filter(l=>/^\d+$/.test(String(l.modelId||"").trim())).slice(0,max).map(l=>({modelId:String(l.modelId).trim(), weight:Number(l.weight)||0.8})); }
+function h3Adjustable(){ return form.mode==="NORMAL" && form.resolution!=="1080p"; }
+function h3Steps(){ if(form.resolution==="1080p") return 10; if(form.mode==="PIKA_FLEX") return 6; if(form.mode==="FAST") return curTool.name==="reference2video_minimax_h3"?4:8; return Math.min(25, Math.max(1, Math.round(form.steps)||15)); }
+/* Build positional inputs — port of client/src/tools.ts buildInputs(). */
+function buildInputs(){
+  const tool = curTool, prompt = form.prompt.trim();
+  const needPrompt = !["refOnly","wallpaper"].includes(tool.variant);
+  if(needPrompt && !prompt) throw new Error("Write a prompt first.");
+  if(tool.refs && refs.length < tool.refs.min) throw new Error("Add " + (tool.refs.min===1?"a":tool.refs.min) + " " + tool.refs.label.toLowerCase() + " first.");
+  const S = v=>({type:"STRING",value:v}), I = v=>({type:"INTEGER",value:v}), O = v=>({type:"OBJECT",value:v}), A = v=>({type:"ARRAY",value:v}), F = i=>({type:"FILE",value:{__input:i,shape:"url"}});
+  const refObj = i=>({__input:i,shape:"object"});
+  switch(tool.variant){
+    case "presetWH": {
+      if(tool.name==="text2image_qwen_image_21_turbo"){
+        const {width:w,height:h} = form;
+        if(!Number.isInteger(w)||!Number.isInteger(h)||w<32||w>2048||h<32||h>2048||w%32||h%32) throw new Error("Qwen-Image 2.1 Turbo size must be 32–2048 per side and a multiple of 32 — adjust Width/Height in Settings.");
+        if(w*h>4194304) throw new Error("Qwen-Image 2.1 Turbo max area is 4,194,304 px — reduce Width or Height.");
+      }
+      const inputs=[S(prompt),I(form.width),I(form.height)];
+      if(tool.hasCount) inputs.push(I(form.count));
+      if(tool.options){
+        const opts={};
+        if(tool.options.sampler) opts.sampler = tool.options.sampler.includes(form.sampler)?form.sampler:(tool.defaults?.sampler||tool.options.sampler[0]);
+        if(tool.options.scheduler) opts.scheduler = tool.options.scheduler.includes(form.scheduler)?form.scheduler:(tool.defaults?.scheduler||tool.options.scheduler[0]);
+        if(tool.options.negative && form.negative.trim()) opts.negativePrompt = form.negative.trim();
+        if(tool.options.seed) opts.seed = seedValue();
+        if(tool.options.shift==="model") opts.modelSamplingShift = form.shift;
+        if(tool.options.shift==="moss") opts.mossSamplingShift = form.shift;
+        inputs.push(O(opts));
+      }
+      return inputs;
+    }
+    case "community": {
+      if(!/^\d{10,}$/.test(form.checkpointId.trim())) throw new Error("Checkpoint ID must be the 64-bit model version ID (digits only).");
+      const opts={width:form.width,height:form.height,steps:form.steps,cfgScale:form.cfg,sampler:form.sampler,scheduler:form.scheduler,seed:seedValue(),modelSamplingShift:form.shift};
+      if(form.negative.trim()) opts.negativePrompt = form.negative.trim();
+      const loras = cleanLoras(MAX_LORAS_IMAGE); if(loras.length) opts.loras = loras;
+      if(tool.name==="community_img2img"){ opts.denoisingStrength = form.denoise; return [S(prompt),S(form.checkpointId.trim()),O(refObj(0)),O(opts)]; }
+      return [S(prompt),S(form.checkpointId.trim()),O(opts)];
+    }
+    case "qwenEdit": {
+      if(refs.length>10) throw new Error("Qwen-Image 2.1 Edit takes at most 10 images — remove some references.");
+      const opts={resolution:["1MP","2MP","4MP"].includes(form.resolution)?form.resolution:"1MP",steps:Math.min(60,Math.max(1,Math.round(form.steps)||(tool.defaults?.steps??8))),cfgScale:Math.min(4,Math.max(1,form.cfg||1)),sampler:DIT.includes(form.sampler)?form.sampler:(tool.defaults?.sampler||"euler"),scheduler:SCHED.includes(form.scheduler)?form.scheduler:(tool.defaults?.scheduler||"simple"),seed:seedValue()};
+      const loras = cleanLoras(MAX_LORAS_IMAGE).map(l=>({...l,weight:Math.min(2,Math.max(-2,l.weight))})); if(loras.length) opts.loras = loras;
+      return [S(prompt),A(refs.map((_,i)=>refObj(i))),O(opts)];
+    }
+    case "smart": {
+      if(tool.refs) return [S(prompt),S(form.aspect),S(form.size),A(refs.map((_,i)=>refObj(i)))];
+      return [S(prompt),S(form.size),S(form.aspect)];
+    }
+    case "refOnly": return [F(0)];
+    case "extend": return [F(0),S(prompt),S(form.extendLeft||"0"),S(form.extendTop||"0"),S(form.extendRight||"0"),S(form.extendBottom||"0"),S(form.feather||"0")];
+    case "wallpaper": return [F(0),S(form.ratio)];
+    case "garment": return [S(prompt),S(form.garmentSize),S(form.garmentQuality),A(refs.map((_,i)=>({...refObj(i),assetId:"",type:"image",assetUri:""})))];
+    case "videoSimple": {
+      switch(tool.name){
+        case "text2video_wan22": return [S(prompt),S(form.duration),S(form.ratio)];
+        case "image2video_wan22": return [S(prompt),F(0),S(form.duration)];
+        case "text2video_wan27": return [S(prompt),S(form.aspect),S(form.size),S(form.duration)];
+        case "image2video_wan27": return [S(prompt),S(form.size),S(form.duration),A(refs.map((_,i)=>refObj(i)))];
+        case "image2video_wan25": return [S(prompt),F(0),S(form.duration)];
+        case "text2video_ltx23": return [S(prompt),S(form.ratio),S(form.duration)];
+        case "image2video_ltx23": return [S(prompt),F(0),S(form.ratio),S(form.duration)];
+        default: throw new Error("Unknown video tool "+tool.name);
+      }
+    }
+    case "h3": {
+      if(form.resolution==="1080p" && form.mode!=="NORMAL") throw new Error("1080p cannot combine with FAST or PIKA_FLEX — pick NORMAL, or drop to 480p/768p.");
+      if(form.mode==="PIKA_FLEX" && Number(form.duration)<5) throw new Error("PIKA_FLEX needs a duration of 5-15 seconds.");
+      const opts={mode:form.mode,resolution:form.resolution,aspectRatio:form.aspect,duration:Number(form.duration)};
+      if(h3Adjustable()) opts.steps = h3Steps();
+      const loras = cleanLoras(MAX_LORAS_VIDEO); if(loras.length) opts.loras = loras;
+      if(tool.name==="text2video_minimax_h3") return [S(prompt),O(opts)];
+      if(tool.name==="image2video_minimax_h3"){ const frames={firstFrame:refObj(0)}; if(refs.length>1) frames.lastFrame = refObj(1); return [S(prompt),O(frames),O(opts)]; }
+      return [S(prompt),A(refs.map((_,i)=>refObj(i))),O(opts)];
+    }
+  }
+  throw new Error("Unknown tool variant "+tool.variant);
+}
+function refTag(ref){
+  const idx = refs.indexOf(ref);
+  if(curTool.variant==="qwenEdit") return "<image"+(idx+1)+">";
+  if(curTool.name==="reference2video_minimax_h3"){
+    const kind = ref.type.startsWith("video/")?"Video":ref.type.startsWith("audio/")?"Audio":"Picture";
+    const n = refs.slice(0,idx+1).filter(r=>(kind==="Video"&&r.type.startsWith("video/"))||(kind==="Audio"&&r.type.startsWith("audio/"))||(kind==="Picture"&&r.type.startsWith("image/"))).length;
+    return "<"+kind+" "+n+">";
+  }
+  return "";
+}
+/* ---- TensorArt API (direct browser calls) ---- */
+function getKey(){ return ($("apiKey").value||"").trim() || localStorage.getItem(LS_KEY) || ""; }
+async function ta(path, body){
+  const key = getKey();
+  if(!key) throw new Error("Paste your TensorArt access key first (top right). Get one at tensor.art/settings/access-key — it stays in this browser only.");
+  const res = await fetch(API_BASE+"/"+path, {method:"POST", headers:{"Content-Type":"application/json","Echo-Access-Key":key}, body: JSON.stringify(clean(body))});
+  let data; try{ data = await res.json(); }catch(e){ throw new Error("TensorArt returned a non-JSON response (HTTP "+res.status+")."); }
+  if(String(data.code)!=="0") throw new Error(data.message || ("TensorArt error "+(data.code||res.status)));
+  return data.data;
+}
+async function uploadRef(ref){
+  if(ref.uploadedUrl) return ref.uploadedUrl;
+  const d = await ta("file/upload", {filename: ref.name});
+  const putUrl = (d.uploadUrl||"").replace(/^http:\/\//,"https://");
+  if(!putUrl) throw new Error("file/upload returned no uploadUrl.");
+  const put = await fetch(putUrl, {method:"PUT", headers:{"Content-Type": ref.type||"application/octet-stream"}, body: ref.file});
+  if(!put.ok) throw new Error("Reference upload failed (HTTP "+put.status+").");
+  const url = d.displayUrl || d.accessUrl;
+  if(!url) throw new Error("file/upload returned no displayUrl.");
+  ref.uploadedUrl = url; return url;
+}
+function resolveInputs(inputs, uploaded){
+  const walk = v => {
+    if(Array.isArray(v)) return v.map(walk);
+    if(v && typeof v==="object"){
+      if("__input" in v){ const ref = refs[v.__input]; const url = uploaded[v.__input];
+        return v.shape==="object" ? {url, mimeType: ref.type||"image/png"} : url; }
+      const o={}; for(const k of Object.keys(v)) o[k]=walk(v[k]); return o;
+    }
+    return v;
+  };
+  return walk(inputs);
+}
+function collectOutputUrls(node, found){
+  if(!node) return found;
+  if(Array.isArray(node)){ node.forEach(n=>collectOutputUrls(n,found)); return found; }
+  if(typeof node==="object"){
+    for(const k of Object.keys(node)){
+      const v = node[k];
+      if(["url","fileUrl","displayUrl","accessUrl","value"].includes(k) && typeof v==="string" && v.startsWith("http")) found.push(v);
+      else collectOutputUrls(v, found);
+    }
+  }
+  return found;
+}
+
+/* ---- quote / run / poll ---- */
+function setStatus(html, cls){ const s=$("status"); s.className = cls||""; s.innerHTML = html||""; }
+function fmtCredits(n){ return Number(n).toLocaleString("en-US",{maximumFractionDigits:2}); }
+async function doQuote(){
+  setStatus(""); pendingQuote = null; $("quoteBox").className=""; $("quoteBox").innerHTML="";
+  let inputs; try{ inputs = buildInputs(); }catch(e){ setStatus(esc(e.message),"err"); return; }
+  setStatus("Uploading references &amp; quoting…");
+  try{
+    const uploaded = {};
+    for(let i=0;i<refs.length;i++) uploaded[i] = await uploadRef(refs[i]);
+    const resolved = resolveInputs(inputs, uploaded);
+    const d = await ta("task/quote", {toolName: curTool.name, inputs: resolved});
+    const detail = d.imageDetail || d.detail;
+    pendingQuote = {confirmation: d.confirmation, credits: d.credits, detail};
+    const box = $("quoteBox");
+    box.className = "show";
+    box.innerHTML = "<b>Quote: "+fmtCredits(d.credits)+" credits</b>"
+      + (detail ? "<pre class='note' style='white-space:pre-wrap'>"+esc(JSON.stringify(detail,null,2))+"</pre>" : "")
+      + "<div class='row'><button type='button' class='primary' id='confirmGen'>Confirm &amp; generate — "+fmtCredits(d.credits)+" credits</button>"
+      + "<button type='button' id='cancelQuote'>Cancel</button></div>"
+      + "<p class='note'>Nothing is spent until you confirm.</p>";
+    $("confirmGen").onclick = ()=>{ box.className=""; box.innerHTML=""; runJob(resolved, pendingQuote.confirmation); };
+    $("cancelQuote").onclick = ()=>{ pendingQuote=null; box.className=""; box.innerHTML=""; setStatus("Quote cancelled — nothing spent.","note"); };
+    setStatus("Quote ready — confirm below to spend "+fmtCredits(d.credits)+" credits.","ok");
+  }catch(e){ setStatus("Quote failed: "+esc(e.message),"err"); }
+}
+async function runJob(resolvedInputs, confirmation){
+  setStatus("Submitting…");
+  $("genBtn").disabled = true;
+  try{
+    const body = {toolName: curTool.name, inputs: resolvedInputs};
+    if(confirmation) body.confirmedQuote = confirmation;
+    const d = await ta("task", body);
+    const taskId = String(d.taskId || (d.task||{}).id || "");
+    if(!taskId) throw new Error("Submit returned no taskId.");
+    setStatus("Task <code>"+esc(taskId)+"</code> submitted — polling…");
+    const deadline = Date.now() + 25*60*1000;
+    let task = null;
+    while(true){
+      await new Promise(r=>setTimeout(r,5000));
+      const q = await ta("task/query", {taskIds:[taskId]});
+      const tasks = (q.tasks||q.data||q);
+      const list = Array.isArray(tasks)?tasks:[tasks];
+      task = list[0]||{};
+      const status = String(task.status||"");
+      setStatus("Task <code>"+esc(taskId)+"</code> — "+esc(status)+"…");
+      if(status==="FINISH") break;
+      if(status==="EXCEPTION"||status==="CANCELED") throw new Error("Task "+status+": "+(task.error||task.message||"failed"));
+      if(Date.now()>deadline) throw new Error("Task still "+(status||"pending")+" after 25 minutes — check it on tensor.art (task "+taskId+").");
+    }
+    let urls = collectOutputUrls(task.outputs, []);
+    if(!urls.length) urls = collectOutputUrls(task, []);
+    urls = [...new Set(urls)].filter(u=>!u.includes("snapshot")&&!u.includes("thumbnail"));
+    if(!urls.length) throw new Error("Task finished but no output URL was returned.");
+    const made = urls.map((u,i)=>({id: Date.now()+"-"+i, url:u, kind: curTool.kind, tool: curTool.name, label: curTool.label, prompt: form.prompt, negative: form.negative, taskId, credits: pendingQuote?pendingQuote.credits:curTool.cost, created: new Date().toISOString(), starred:false, width: form.width, height: form.height}));
+    gallery.unshift(...made); saveGallery(); renderGallery();
+    setStatus("Done — "+made.length+" output"+(made.length>1?"s":"")+" saved to the gallery (URLs expire; download to keep).","ok");
+  }catch(e){ setStatus("Failed: "+esc(e.message),"err"); }
+  finally{ $("genBtn").disabled = false; pendingQuote = null; }
+}
+async function onGenerate(){
+  setStatus(""); 
+  if(curTool.quote){ await doQuote(); return; }
+  let inputs; try{ inputs = buildInputs(); }catch(e){ setStatus(esc(e.message),"err"); return; }
+  setStatus("Uploading references…");
+  try{
+    const uploaded = {};
+    for(let i=0;i<refs.length;i++) uploaded[i] = await uploadRef(refs[i]);
+    await runJob(resolveInputs(inputs, uploaded), null);
+  }catch(e){ setStatus("Failed: "+esc(e.message),"err"); }
+}
+/* ---- settings form ---- */
+function field(label, inner){
+  const w = el("div"); const l = el("label", null, label); w.appendChild(l); w.appendChild(inner); return w;
+}
+function numInput(key, min, max, step){
+  const i = el("input"); i.type="number"; i.value = form[key]; if(min!=null) i.min=min; if(max!=null) i.max=max; if(step) i.step=step;
+  i.oninput = ()=>{ form[key]=Number(i.value); saveForm(); }; return i;
+}
+function textInput(key, ph){
+  const i = el("input"); i.type="text"; i.value = form[key]||""; if(ph) i.placeholder=ph;
+  i.oninput = ()=>{ form[key]=i.value; saveForm(); }; return i;
+}
+function selectInput(key, values, def){
+  const s = el("select");
+  values.forEach(v=>{ const o = el("option", null, v); o.value=v; s.appendChild(o); });
+  s.value = values.includes(String(form[key])) ? String(form[key]) : def;
+  s.onchange = ()=>{ form[key]=s.value; saveForm(); if(key==="mode"||key==="resolution") renderSettings(); };
+  return s;
+}
+function renderSettings(){
+  const box = $("settings"); box.innerHTML = "";
+  const t = curTool;
+  const add = (label, node) => box.appendChild(field(label, node));
+  if(t.variant==="community"){
+    add("Checkpoint version ID (64-bit, digits only)", textInput("checkpointId","64-bit version ID, digits only"));
+    add("Checkpoint name (for display only)", textInput("checkpointName",""));
+  }
+  if(["presetWH","community"].includes(t.variant)){
+    const wh = el("div","grid2");
+    wh.appendChild(field("Width", numInput("width",32,2048,32)));
+    wh.appendChild(field("Height", numInput("height",32,2048,32)));
+    box.appendChild(wh);
+    const aspects = [["Portrait 768×1152",768,1152],["Portrait 768×1344",768,1344],["Square 1024×1024",1024,1024],["Landscape 1152×768",1152,768],["Landscape 1344×768",1344,768]];
+    const row = el("div","row");
+    aspects.forEach(([lbl,w,h])=>{ const b = el("button",null,lbl); b.type="button"; b.onclick=()=>{ form.width=w; form.height=h; saveForm(); renderSettings(); }; row.appendChild(b); });
+    box.appendChild(row);
+  }
+  if(t.hasCount) add("Count (images per job)", numInput("count",1,8,1));
+  if(t.variant==="community" || t.variant==="qwenEdit"){
+    const g = el("div","grid2");
+    g.appendChild(field("Steps", numInput("steps",1,60,1)));
+    g.appendChild(field("CFG scale", numInput("cfg",0,20,0.5)));
+    box.appendChild(g);
+  }
+  if(t.options){
+    const g = el("div","grid2");
+    if(t.options.sampler) g.appendChild(field("Sampler", selectInput("sampler", t.options.sampler, t.defaults?.sampler||t.options.sampler[0])));
+    if(t.options.scheduler) g.appendChild(field("Scheduler", selectInput("scheduler", t.options.scheduler, t.defaults?.scheduler||t.options.scheduler[0])));
+    box.appendChild(g);
+    if(t.options.shift==="model") add("Model sampling shift (0–3)", numInput("shift",0,3,1));
+    if(t.options.shift==="moss") add("MOSS sampling shift (1–10)", numInput("shift",1,10,1));
+    if(t.options.seed) add("Seed (empty = random)", textInput("seed",""));
+  }
+  if(t.variant==="qwenEdit"){
+    add("Resolution", selectInput("resolution", ["1MP","2MP","4MP"], "1MP"));
+    add("Seed (empty = random)", textInput("seed",""));
+  }
+  if(t.variant==="community" && t.name==="community_img2img") add("Denoise strength (0.1–1.0)", numInput("denoise",0.1,1,0.05));
+  if(t.variant==="extend"){
+    const g = el("div","grid2");
+    g.appendChild(field("Extend left (px)", textInput("extendLeft","256")));
+    g.appendChild(field("Extend top (px)", textInput("extendTop","0")));
+    g.appendChild(field("Extend right (px)", textInput("extendRight","256")));
+    g.appendChild(field("Extend bottom (px)", textInput("extendBottom","0")));
+    box.appendChild(g);
+    add("Feather (px)", textInput("feather","32"));
+  }
+  if(t.variant==="garment"){
+    const g = el("div","grid2");
+    g.appendChild(field("Garment size", selectInput("garmentSize", ["512x512","768x768","1024x1024","1024x1536","1536x1024"], "1024x1024")));
+    g.appendChild(field("Quality", selectInput("garmentQuality", ["standard","high"], "standard")));
+    box.appendChild(g);
+  }
+  if(t.selects){
+    t.selects.forEach(s=>{
+      const key = s.key;
+      const vals = s.values;
+      const cur = String(form[key]);
+      const sel = selectInput(key, vals, s.def);
+      if(!vals.includes(cur)) form[key]=s.def;
+      add(s.label, sel);
+    });
+  }
+  if(t.variant==="h3"){
+    const g = el("div","grid2");
+    g.appendChild(field("Mode", selectInput("mode", ["NORMAL","FAST","PIKA_FLEX"], "NORMAL")));
+    g.appendChild(field("Resolution", selectInput("resolution", ["480p","768p","1080p"], "768p")));
+    box.appendChild(g);
+    const g2 = el("div","grid2");
+    g2.appendChild(field("Aspect ratio", selectInput("aspect", ["16:9","9:16","2:3","3:4","1:1","4:3","3:2","21:9"], "16:9")));
+    g2.appendChild(field("Duration (s)", selectInput("duration", ["4","5","6","7","8","9","10","11","12","13","14","15"], "5")));
+    box.appendChild(g2);
+    if(h3Adjustable()) add("Steps (NORMAL 480p/768p, 1–25)", numInput("steps",1,25,1));
+    else add("Steps", (()=>{ const d = el("div","note","Fixed: "+h3Steps()+" ("+(form.resolution==="1080p"?"1080p":form.mode)+")"); return d; })());
+  }
+  // LoRAs
+  const maxL = t.kind==="video" ? MAX_LORAS_VIDEO : MAX_LORAS_IMAGE;
+  const lh = el("div"); lh.appendChild(el("label",null,"LoRAs (up to "+maxL+" — non-Pro API allows 3; quoting 4–6 may be rejected, drop to 3 if so)"));
+  form.loras.forEach((l,i)=>{
+    const row = el("div","lora");
+    const id = el("input"); id.type="text"; id.placeholder="LoRA version ID (digits)"; id.value=l.modelId||"";
+    id.oninput=()=>{ l.modelId=id.value; saveForm(); };
+    const w = el("input"); w.type="number"; w.min=-2; w.max=2; w.step=0.1; w.value=l.weight??0.8; w.style.maxWidth="90px";
+    w.oninput=()=>{ l.weight=Number(w.value); saveForm(); };
+    const rm = el("button",null,"✕"); rm.type="button"; rm.onclick=()=>{ form.loras.splice(i,1); saveForm(); renderSettings(); };
+    row.appendChild(id); row.appendChild(w); row.appendChild(rm); lh.appendChild(row);
+  });
+  const addBtn = el("button",null,"+ Add LoRA"); addBtn.type="button";
+  addBtn.onclick=()=>{ if(form.loras.length>=maxL){ alert("Max "+maxL+" LoRAs for this tool."); return; } form.loras.push({modelId:"",name:"",weight:0.8}); saveForm(); renderSettings(); };
+  lh.appendChild(addBtn); box.appendChild(lh);
+  // negative prompt visibility: preset tools without the negative option reject it
+  const showNeg = !(t.options && !t.options.negative) && t.variant!=="refOnly" && t.variant!=="wallpaper";
+  $("negWrap").style.display = showNeg ? "" : "none";
+  if(!showNeg) form.negative = "";
+  // prompt visibility
+  $("prompt").style.display = ["refOnly","wallpaper"].includes(t.variant) ? "none" : "";
+  $("prompt").previousElementSibling.style.display = ["refOnly","wallpaper"].includes(t.variant) ? "none" : "";
+}
+function renderRefs(){
+  const wrap = $("refWrap");
+  if(!curTool.refs){ wrap.style.display="none"; return; }
+  wrap.style.display="";
+  $("refHint").textContent = "— "+curTool.refs.label+": "+curTool.refs.min+"–"+curTool.refs.max+(curTool.variant==="qwenEdit"?" (use <image1>, <image2>… in the prompt)":"")+(curTool.name==="reference2video_minimax_h3"?" (use <Picture N>, <Video N>, <Audio N>)":"");
+  const list = $("refList"); list.innerHTML="";
+  refs.forEach((r,i)=>{
+    const d = el("div","ref");
+    if(r.type.startsWith("video/")){ const v = el("video"); v.src=r.previewUrl; v.muted=true; d.appendChild(v); }
+    else if(r.type.startsWith("audio/")){ d.appendChild(el("div",null,"♪ "+r.name)); }
+    else { const im = el("img"); im.src=r.previewUrl; im.alt=r.name; d.appendChild(im); }
+    const tag = refTag(r); if(tag) d.appendChild(el("span","tag",tag));
+    const rm = el("button",null,"✕"); rm.type="button"; rm.onclick=()=>{ refs.splice(i,1); renderRefs(); };
+    d.appendChild(rm); list.appendChild(d);
+  });
+}
+
+/* ---- tool picker ---- */
+function renderGroups(){
+  const tabs = $("groupTabs"); tabs.innerHTML="";
+  GROUPS.forEach(g=>{
+    const b = el("button",null,g); b.type="button";
+    if(g===curGroup) b.classList.add("primary");
+    b.onclick=()=>{ curGroup=g; renderGroups(); renderTools(); };
+    tabs.appendChild(b);
+  });
+}
+function applyToolDefaults(t){
+  if(t.defaults) for(const k of Object.keys(t.defaults)) form[k]=t.defaults[k];
+  if(t.variant==="h3"){ form.resolution = t.defaults?.resolution||"768p"; form.aspect = t.defaults?.aspect||"16:9"; form.duration = t.defaults?.duration||"5"; form.steps = t.defaults?.steps??15; form.mode = t.defaults?.mode||"NORMAL"; }
+  if(t.variant==="community"){ form.width = t.defaults?.width??1024; form.height = t.defaults?.height??1024; }
+  saveForm();
+}
+function renderTools(){
+  const grid = $("toolGrid"); grid.innerHTML="";
+  TOOLS.filter(t=>t.group===curGroup).forEach(t=>{
+    const b = el("button","tool"+(t===curTool?" sel":"")); b.type="button";
+    b.innerHTML = "<b>"+esc(t.label)+"</b><span>"+esc(t.name)+"</span><br><span class='cost'>~"+fmtCredits(t.cost)+" credits"+(t.quote?" · quote first":"")+"</span>";
+    b.onclick=()=>{ curTool=t; refs=[]; pendingQuote=null; $("quoteBox").className=""; $("quoteBox").innerHTML=""; applyToolDefaults(t); renderTools(); renderSettings(); renderRefs(); syncButtons(); };
+    grid.appendChild(b);
+  });
+  $("toolBlurb").textContent = curTool.blurb;
+  syncButtons();
+}
+function syncButtons(){
+  $("genBtn").textContent = curTool.quote ? "Generate (quote first)" : "Generate · ~"+fmtCredits(curTool.cost)+" credits";
+  $("quoteBtn").style.display = curTool.quote ? "" : "none";
+  $("quoteBtn").textContent = "Get quote · est. "+fmtCredits(curTool.cost);
+}
+/* ---- gallery ---- */
+function renderGallery(){
+  const g = $("gallery"); g.innerHTML="";
+  $("galCount").textContent = gallery.length ? gallery.length+" item"+(gallery.length>1?"s":"") : "";
+  $("galEmpty").style.display = gallery.length ? "none" : "";
+  gallery.forEach(item=>{
+    const d = el("div","gitem");
+    const thumb = el("div","thumb");
+    if(item.kind==="video"){ const v = el("video"); v.src=item.url; v.controls=true; v.preload="metadata"; thumb.appendChild(v); }
+    else { const im = el("img"); im.src=item.url; im.alt=item.prompt||item.label; im.loading="lazy"; thumb.appendChild(im); }
+    thumb.onclick = ()=> openViewer(item);
+    d.appendChild(thumb);
+    const meta = el("div","meta");
+    meta.appendChild(el("p",null,(item.starred?"★ ":"")+item.label+" · "+(item.credits!=null?fmtCredits(item.credits)+" credits · ":"")+new Date(item.created).toLocaleDateString()));
+    const pp = el("p",null,item.prompt||""); pp.title = item.prompt||""; meta.appendChild(pp);
+    const acts = el("div","acts");
+    const mk = (label, fn)=>{ const b=el("button",null,label); b.type="button"; b.onclick=fn; acts.appendChild(b); };
+    mk(item.starred?"Unstar":"★ Star", ()=>{ item.starred=!item.starred; saveGallery(); renderGallery(); });
+    mk("View", ()=>openViewer(item));
+    mk("Remix", ()=>{ remix(item); });
+    mk("Copy prompt", async ()=>{ try{ await navigator.clipboard.writeText(item.prompt||""); setStatus("Prompt copied.","ok"); }catch(e){ setStatus("Copy failed: "+e.message,"err"); } });
+    mk("Download", ()=>downloadItem(item));
+    mk("Delete", ()=>{ gallery = gallery.filter(x=>x!==item); saveGallery(); renderGallery(); });
+    meta.appendChild(acts); d.appendChild(meta); g.appendChild(d);
+  });
+}
+function remix(item){
+  const t = TOOLS.find(x=>x.name===item.tool);
+  if(t){ curTool=t; curGroup=t.group; applyToolDefaults(t); renderGroups(); renderTools(); }
+  form.prompt = item.prompt||""; form.negative = item.negative||"";
+  $("prompt").value = form.prompt; $("negative").value = form.negative;
+  saveForm(); renderSettings(); renderRefs();
+  window.scrollTo({top:0, behavior:"smooth"});
+  setStatus("Remixed “"+item.label+"” — prompt loaded into the workspace. Edit it, then generate.","ok");
+}
+async function downloadItem(item){
+  try{
+    const res = await fetch(item.url);
+    if(!res.ok) throw new Error("HTTP "+res.status);
+    const blob = await res.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "ta-studio-"+(item.taskId||item.id)+(item.kind==="video"?".mp4":".png");
+    a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
+  }catch(e){ window.open(item.url, "_blank"); setStatus("Direct download was blocked by the file host — opened the file in a new tab instead.","warn"); }
+}
+/* ---- fullscreen viewer (real full-resolution original) ---- */
+let vState = {zoom:1, rot:0, x:0, y:0, item:null};
+function vApply(){
+  const stage = $("vStage"); const m = stage.querySelector("img,video"); if(!m) return;
+  const fit = vState.zoom===null;
+  const zw = fit ? 1 : vState.zoom;
+  m.style.transform = "translate("+vState.x+"px,"+vState.y+"px) rotate("+vState.rot+"deg) scale("+zw+")";
+  $("vPct").textContent = fit ? "Fit" : Math.round(zw*100)+"%";
+}
+function vFit(){
+  const stage = $("vStage"); const m = stage.querySelector("img,video"); if(!m) return;
+  const iw = m.naturalWidth||m.videoWidth||800, ih = m.naturalHeight||m.videoHeight||600;
+  const r = stage.getBoundingClientRect();
+  const s = Math.min(r.width/iw, r.height/ih, 1.5);
+  m.style.width = iw+"px"; m.style.height = ih+"px";
+  vState.zoom = s; vState.x=0; vState.y=0; vApply();
+}
+function openViewer(item){
+  vState = {zoom:null, rot:0, x:0, y:0, item};
+  const stage = $("vStage"); stage.innerHTML="";
+  const m = item.kind==="video" ? document.createElement("video") : document.createElement("img");
+  m.src = item.url; if(item.kind==="video"){ m.controls=true; m.loop=true; }
+  m.style.maxWidth="none"; m.style.maxHeight="none";
+  stage.appendChild(m);
+  $("vInfo").textContent = item.label+" · "+(item.width&&item.height?item.width+"×"+item.height+" · ":"")+esc(item.taskId||"");
+  $("viewer").classList.add("open");
+  const go = ()=>{ if(m.naturalWidth||m.videoWidth){ vFit(); } };
+  m.onload = go; m.onloadedmetadata = go; setTimeout(go, 300);
+  // drag to pan
+  let drag=null;
+  stage.onpointerdown = e=>{ drag={x:e.clientX,y:e.clientY,ox:vState.x,oy:vState.y}; stage.setPointerCapture(e.pointerId); };
+  stage.onpointermove = e=>{ if(!drag) return; vState.x=drag.ox+(e.clientX-drag.x); vState.y=drag.oy+(e.clientY-drag.y); vApply(); };
+  stage.onpointerup = ()=>{ drag=null; };
+  stage.ondblclick = ()=>{ if(vState.zoom===null||vState.zoom<1){ vState.zoom=1; vState.x=0; vState.y=0; } else vFit(); vApply(); };
+}
+function closeViewer(){ $("viewer").classList.remove("open"); $("vStage").innerHTML=""; }
+/* ---- wiring ---- */
+function initKey(){
+  const saved = localStorage.getItem(LS_KEY);
+  if(saved){ $("apiKey").value = saved; }
+  const upd = ()=>{ $("keyState").innerHTML = getKey() ? "<span class='ok'>Key saved in this browser ✓ — sent only to openapi.tensor.art.</span>" : "<span class='warn'>No key saved yet — paste your TensorArt access key above.</span>"; };
+  $("saveKey").onclick = ()=>{ const v=$("apiKey").value.trim(); if(!v){ alert("Paste your TensorArt access key first."); return; } localStorage.setItem(LS_KEY, v); upd(); setStatus("Key saved in this browser only.","ok"); };
+  $("clearKey").onclick = ()=>{ localStorage.removeItem(LS_KEY); $("apiKey").value=""; upd(); setStatus("Key forgotten.","note"); };
+  $("apiKey").addEventListener("input", upd);
+  upd();
+}
+function init(){
+  initKey();
+  $("prompt").value = form.prompt; $("negative").value = form.negative;
+  $("prompt").addEventListener("input", e=>{ form.prompt=e.target.value; saveForm(); });
+  $("negative").addEventListener("input", e=>{ form.negative=e.target.value; saveForm(); });
+  $("genBtn").onclick = onGenerate;
+  $("quoteBtn").onclick = doQuote;
+  $("resetBtn").onclick = ()=>{ form = {...DEFAULT_FORM, loras:[]}; $("prompt").value=""; $("negative").value=""; saveForm(); renderSettings(); setStatus("Form reset to defaults.","note"); };
+  $("refFiles").addEventListener("change", e=>{
+    const files = [...e.target.files];
+    const max = curTool.refs ? curTool.refs.max : 0;
+    for(const f of files){
+      if(refs.length>=max){ alert("This tool takes at most "+max+" reference file"+(max>1?"s":"")+"."); break; }
+      refs.push({file:f, name:f.name, type:f.type||"application/octet-stream", previewUrl: URL.createObjectURL(f)});
+    }
+    e.target.value=""; renderRefs();
+  });
+  $("clearGallery").onclick = ()=>{ if(!gallery.length) return; if(confirm("Clear the whole gallery in this browser? (Downloaded files are unaffected.)")){ gallery=[]; saveGallery(); renderGallery(); } };
+  $("vClose").onclick = closeViewer;
+  $("vZoomIn").onclick = ()=>{ if(vState.zoom===null) vState.zoom=1; vState.zoom=Math.min(8, vState.zoom*1.25); vApply(); };
+  $("vZoomOut").onclick = ()=>{ if(vState.zoom===null) vState.zoom=1; vState.zoom=Math.max(0.05, vState.zoom/1.25); vApply(); };
+  $("vRotL").onclick = ()=>{ vState.rot=(vState.rot-90)%360; vApply(); };
+  $("vRotR").onclick = ()=>{ vState.rot=(vState.rot+90)%360; vApply(); };
+  $("vFit").onclick = vFit;
+  $("v100").onclick = ()=>{ vState.zoom=1; vState.x=0; vState.y=0; vApply(); };
+  $("vReset").onclick = ()=>{ vState.rot=0; vState.x=0; vState.y=0; vFit(); };
+  document.addEventListener("keydown", e=>{ if(e.key==="Escape") closeViewer(); });
+  renderGroups(); renderTools(); renderSettings(); renderRefs(); renderGallery();
+}
+init();
+</script>
+</body>
+</html>

@@ -5,6 +5,24 @@ generated outputs. Plain build — no presets, no seeded history, no bundled
 generations. Bring your own TensorArt access key and your own checkpoints,
 LoRAs, prompts and settings.
 
+## Two ways to run it
+
+- **(a) Fullstack Hatch-space version** — the React client in `client/`
+  plus server actions in `server/` (see "How it works" below). Needs the
+  Muse (Hatch) space runtime; the access key stays in the Muse Secure
+  Vault.
+- **(b) Static HTML version** — a single self-contained file,
+  [`static/ta-studio.html`](static/ta-studio.html). No build step, no
+  `npm install`, no server: open it in a browser or serve the `static/`
+  folder with any static file server. It talks directly to the TensorArt
+  OpenAPI from the browser, so any AI agent (or anyone) can use it as a
+  drop-in implementation reference — the whole flow (tool catalog,
+  quote-first, upload, create, poll, gallery) is plain readable
+  JavaScript in one file.
+
+Both versions cover the same 35 tools with the same defaults, and both
+are plain: no presets, no seeded history, no bundled prompts.
+
 ## What it does
 
 - **35 TensorArt OpenAPI tools** — Text2Img, Img2Img, Edit, Video and
@@ -57,6 +75,8 @@ TensorArt URLs expire), and the gallery manages those owned copies.
 
 ## Setup
 
+### (a) Fullstack Hatch-space version
+
 1. Import this repo as a TypeScript space in Muse (see `space.json`).
 2. Get a TensorArt access key at <https://tensor.art/settings/access-key>
    and register it as the `custom.tensorart` connector (`Echo-Access-Key`
@@ -67,9 +87,39 @@ TensorArt URLs expire), and the gallery manages those owned copies.
 
 No credits are spent by importing, browsing, or opening the Studio.
 
+### (b) Static HTML version
+
+1. Open [`static/ta-studio.html`](static/ta-studio.html) directly in a
+   browser, or serve the folder statically, e.g.
+   `python3 -m http.server --directory static` then open
+   <http://localhost:8000/ta-studio.html>. No build step, no
+   dependencies.
+2. Paste your TensorArt access key (top right, from
+   <https://tensor.art/settings/access-key>) and click **Save key**.
+   The key is stored **only** in that browser's `localStorage`, on your
+   own device, and is sent only to `openapi.tensor.art` — nowhere else.
+   Use **Forget** to remove it.
+3. Pick a tool, write a prompt (used exactly as written — nothing is
+   softened), add references if the tool needs them, then **Get quote**
+   (quote-required tools) and confirm the exact credits, or
+   **Generate** (preset tools run at their shown estimated cost).
+4. The gallery (URLs + prompts) lives in the same browser's
+   `localStorage`. Outputs are signed TensorArt URLs and expire —
+   download the files you want to keep. Star / View (full-screen,
+   zoom / rotate / fit / 100% / reset) / Remix / Copy prompt /
+   Download / Delete are all in the gallery.
+
+What the static version does **not** include (fullstack-only): import
+earlier generations, Civitai link resolving, PNG-metadata reading, saved
+recipes, folders, and server-side storage. The API flow is identical:
+`file/upload` → `task/quote` (quote-required tools) → `task` →
+`task/query` polling, all direct browser calls with the
+`Echo-Access-Key` header.
+
 ## Project layout
 
 ```
+static/ta-studio.html   Static version — single self-contained file, all 35 tools
 client/src/        React app (App.tsx, tools.ts — the 35-tool catalog, viewer)
 client/src/assets/ TA logo SVG
 server/src/        actions.ts (all Studio actions; HISTORY array seeds imports), schema.ts, pngMetadata.ts
