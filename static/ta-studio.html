@@ -122,7 +122,18 @@ footer{padding:16px;color:var(--dim);font-size:12px}
         <li><code>POST task</code> — create, with <code>confirmedQuote</code> when quoted.</li>
         <li><code>POST task/query</code> — poll every 5s until <code>FINISH</code> / <code>EXCEPTION</code>.</li>
       </ol>
-      <p class="note">Outputs are signed TensorArt URLs — they expire. Download the files you want to keep; the gallery below stores URLs + prompts in this browser only.</p>
+      <p class="note">Outputs are signed TensorArt URLs — they expire. Finished outputs are also saved locally in this browser (IndexedDB, see Gallery), so the gallery keeps working after the signed URLs expire. Download the files you want to keep outside the browser.</p>
+    </div>
+  </section>
+  <section>
+    <div class="card">
+      <h2>PNG metadata</h2>
+      <p class="note">Read generation data from a PNG file's text chunks (tEXt / iTXt / zTXt) — TensorArt <code>generation_data</code>, ComfyUI workflow, or A1111 parameters. Read on demand only, in this browser, nothing is uploaded.</p>
+      <div class="row">
+        <input id="pngFile" type="file" accept="image/png">
+        <button id="pngReadBtn" type="button">Read PNG metadata</button>
+      </div>
+      <div id="pngResult" style="margin-top:10px"></div>
     </div>
   </section>
   <section id="gallerySec">
@@ -130,7 +141,9 @@ footer{padding:16px;color:var(--dim);font-size:12px}
       <div class="viewtabs">
         <h2 style="margin:0">Gallery</h2>
         <span class="note" id="galCount"></span>
+        <span class="note" id="storeInfo"></span>
         <span style="flex:1"></span>
+        <button id="clearLocal" type="button">Clear local images</button>
         <button id="clearGallery" type="button" class="danger">Clear gallery</button>
       </div>
       <div id="gallery"></div>
@@ -220,6 +233,414 @@ let curTool = TOOLS.find(t=>t.name==="text2image_qwen_image_21_turbo") || TOOLS[
 let curGroup = "Text2Img";
 let pendingQuote = null; // {confirmation, credits, detail}
 let gallery = loadGallery();
+
+/* ---- local image storage (IndexedDB) ----
+   Finished outputs are fetched as blobs and stored locally, keyed by
+   gallery item id, so the gallery survives signed-URL expiry. Metadata,
+   prompts and settings stay in localStorage. If IndexedDB is unavailable
+   (e.g. private mode) the gallery falls back to URL-only behaviour. */
+const IDB_NAME = "ta-studio", IDB_STORE = "blobs";
+const blobUrls = {}; // id -> object URL for a locally stored blob
+let idbSupported = typeof indexedDB !== "undefined";
+function idbOpen(){
+  return new Promise((resolve, reject)=>{
+    if(!idbSupported) return reject(new Error("IndexedDB unavailable"));
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = ()=>{ if(!req.result.objectStoreNames.contains(IDB_STORE)) req.result.createObjectStore(IDB_STORE, {keyPath:"id"}); };
+    req.onsuccess = ()=>resolve(req.result);
+    req.onerror = ()=>reject(req.error || new Error("IndexedDB open failed"));
+  });
+}
+async function idbPut(id, blob){
+  const db = await idbOpen();
+  return new Promise((resolve, reject)=>{
+    const tx = db.transaction(IDB_STORE, "readwrite");
+    tx.objectStore(IDB_STORE).put({id, blob, type: blob.type||"", savedAt: Date.now()});
+    tx.oncomplete = ()=>{ db.close(); resolve(); };
+    tx.onerror = ()=>{ db.close(); reject(tx.error || new Error("IndexedDB put failed")); };
+  });
+}
+async function idbGet(id){
+  const db = await idbOpen();
+  return new Promise((resolve, reject)=>{
+    const req = db.transaction(IDB_STORE, "readonly").objectStore(IDB_STORE).get(id);
+    req.onsuccess = ()=>{ db.close(); resolve(req.result ? req.result.blob : null); };
+    req.onerror = ()=>{ db.close(); reject(req.error || new Error("IndexedDB get failed")); };
+  });
+}
+async function idbDelete(id){
+  const db = await idbOpen();
+  return new Promise((resolve, reject)=>{
+    const tx = db.transaction(IDB_STORE, "readwrite");
+    tx.objectStore(IDB_STORE).delete(id);
+    tx.oncomplete = ()=>{ db.close(); resolve(); };
+    tx.onerror = ()=>{ db.close(); reject(tx.error || new Error("IndexedDB delete failed")); };
+  });
+}
+async function idbClear(){
+  const db = await idbOpen();
+  return new Promise((resolve, reject)=>{
+    const tx = db.transaction(IDB_STORE, "readwrite");
+    tx.objectStore(IDB_STORE).clear();
+    tx.oncomplete = ()=>{ db.close(); resolve(); };
+    tx.onerror = ()=>{ db.close(); reject(tx.error || new Error("IndexedDB clear failed")); };
+  });
+}
+async function getLocalUrl(item){
+  if(!item.local) return item.url;
+  if(blobUrls[item.id]) return blobUrls[item.id];
+  try{
+    const blob = await idbGet(item.id);
+    if(!blob) return item.url; // local copy gone — fall back to the signed URL
+    blobUrls[item.id] = URL.createObjectURL(blob);
+    return blobUrls[item.id];
+  }catch(e){ return item.url; }
+}
+async function storeLocally(item){
+  try{
+    const res = await fetch(item.url);
+    if(!res.ok) return false;
+    const blob = await res.blob();
+    await idbPut(item.id, blob);
+    item.local = true;
+    return true;
+  }catch(e){ return false; }
+}
+let storeInfoSeq = 0;
+async function updateStoreInfo(){
+  const seq = ++storeInfoSeq;
+  const elInfo = $("storeInfo");
+  if(!elInfo) return;
+  const localCount = gallery.filter(x=>x.local).length;
+  const setInfo = t => { if(seq===storeInfoSeq) elInfo.textContent = t; };
+  if(!idbSupported){ setInfo("Local storage unavailable — URLs only."); return; }
+  try{
+    const est = (navigator.storage && navigator.storage.estimate) ? await navigator.storage.estimate() : {};
+    const used = est.usage!=null ? (est.usage/1048576).toFixed(1)+" MB used" : "";
+    const quota = est.quota!=null ? " / "+(est.quota/1073741824).toFixed(1)+" GB quota" : "";
+    setInfo("Stored locally: "+localCount+" image"+(localCount===1?"":"s")+(used?" · "+used+quota:""));
+  }catch(e){ setInfo("Stored locally: "+localCount+" image"+(localCount===1?"":"s")); }
+}
+
+/* ---- PNG metadata reader (port of client/src/pngMetadata.ts) ----
+   Parses PNG tEXt / iTXt / zTXt chunks into generation fields. PNGs with
+   no text chunks report hasMetadata=false and every field null — values
+   are never invented. */
+const PNG_SIG = [137,80,78,71,13,10,26,10];
+function pngAsRecord(v){ return v && typeof v==="object" && !Array.isArray(v) ? v : null; }
+function pngAsString(v){ return typeof v==="string" && v!=="" ? v : (typeof v==="number" && Number.isFinite(v) ? String(v) : null); }
+function pngAsNumber(v){ if(typeof v==="number" && Number.isFinite(v)) return v; if(typeof v==="string" && v.trim()!=="" && Number.isFinite(Number(v))) return Number(v); return null; }
+function pngSeedString(v){ const s = pngAsString(v); if(s){ const t=s.trim(); if(/^-?\d+$/.test(t)) return t; } return null; }
+function pngParseFirstJson(text){
+  const start = text.search(/[{[]/);
+  if(start < 0) return null;
+  let depth=0, inString=false, escaped=false;
+  for(let i=start;i<text.length;i++){
+    const ch=text[i];
+    if(inString){ if(escaped) escaped=false; else if(ch==="\\") escaped=true; else if(ch==='"') inString=false; continue; }
+    if(ch==='"') inString=true;
+    else if(ch==="{"||ch==="[") depth++;
+    else if(ch==="}"||ch==="]"){ depth--; if(depth===0){ try{ return JSON.parse(text.slice(start,i+1)); }catch(e){ return null; } } }
+  }
+  try{ return JSON.parse(text.slice(start).replace(/\0.*$/s,"")); }catch(e){ return null; }
+}
+function pngLoraFromModel(m){
+  return {name: pngAsString(m.name) ?? pngAsString(m.modelFileName) ?? pngAsString(m.label) ?? "LoRA",
+    modelId: pngAsString(m.modelId), modelFileId: pngAsString(m.modelFileId),
+    weight: pngAsNumber(m.weight) ?? pngAsNumber(m.strength_model) ?? pngAsNumber(m.strength),
+    baseModel: pngAsString(m.baseModel), hash: pngAsString(m.hash),
+    fileName: pngAsString(m.modelFileName) ?? pngAsString(m.lora_name)};
+}
+function pngApplyGenerationJson(meta, raw){
+  const g = pngAsRecord(raw); if(!g) return;
+  meta.prompt ??= pngAsString(g.prompt) ?? pngAsString(g.displayPrompt);
+  meta.displayPrompt ??= pngAsString(g.displayPrompt);
+  meta.negative ??= pngAsString(g.negativePrompt) ?? pngAsString(g.negative) ?? pngAsString(g.uc);
+  meta.width ??= pngAsNumber(g.width); meta.height ??= pngAsNumber(g.height);
+  meta.count ??= pngAsNumber(g.imageCount) ?? pngAsNumber(g.count) ?? pngAsNumber(g.batch_size);
+  meta.steps ??= pngAsNumber(g.steps);
+  meta.cfg ??= pngAsNumber(g.cfgScale) ?? pngAsNumber(g.cfg) ?? pngAsNumber(g.scale);
+  meta.requestedSeed ??= pngSeedString(g.seed);
+  meta.clipSkip ??= pngAsNumber(g.clipSkip) ?? pngAsNumber(g.clip_skip);
+  meta.ensd ??= pngAsNumber(g.ensd) ?? pngAsNumber(g.ENSD);
+  meta.vae ??= pngAsString(g.sdVae) ?? pngAsString(g.vae) ?? pngAsString(g.VAE);
+  meta.sampler ??= pngAsString(g.ksamplerName) ?? pngAsString(g.sampler) ?? pngAsString(g.sampler_name);
+  meta.scheduler ??= pngAsString(g.schedule) ?? pngAsString(g.scheduler);
+  meta.guidance ??= pngAsNumber(g.guidance);
+  meta.shift ??= pngAsNumber(g.modelSamplingShift) ?? pngAsNumber(g.shift);
+  meta.denoise ??= pngAsNumber(g.denoisingStrength) ?? pngAsNumber(g.denoise);
+  const base = g.baseModel, baseRec = pngAsRecord(base);
+  if(baseRec){
+    meta.checkpointName ??= pngAsString(baseRec.modelFileName) ?? pngAsString(baseRec.name) ?? pngAsString(baseRec.label);
+    meta.checkpointId ??= pngAsString(baseRec.modelId);
+    meta.checkpointFileId ??= pngAsString(baseRec.modelFileId);
+    meta.checkpointHash ??= pngAsString(baseRec.hash);
+    meta.baseModel ??= pngAsString(baseRec.baseModel);
+  } else if(typeof base==="string" && base){
+    if(/^[A-Z0-9_]+$/.test(base)) meta.baseModel ??= base; else meta.checkpointName ??= base;
+  }
+  meta.checkpointName ??= pngAsString(g.model) ?? pngAsString(g.checkpoint) ?? pngAsString(g.checkpointName);
+  meta.checkpointId ??= pngAsString(g.checkpointId) ?? pngAsString(g.modelId);
+  const models = Array.isArray(g.models) ? g.models : [];
+  for(const entry of models){
+    const m = pngAsRecord(entry); if(!m) continue;
+    const type = (pngAsString(m.type) || "").toUpperCase();
+    if(type==="LORA") meta.loras.push(pngLoraFromModel(m));
+    else if(type.includes("BASE") || type.includes("CHECKPOINT")){
+      meta.checkpointName ??= pngAsString(m.modelFileName) ?? pngAsString(m.label);
+      meta.checkpointId ??= pngAsString(m.modelId);
+      meta.checkpointFileId ??= pngAsString(m.modelFileId);
+      meta.checkpointHash ??= pngAsString(m.hash);
+      meta.baseModel ??= pngAsString(m.baseModel);
+    }
+  }
+  const loras = Array.isArray(g.loras) ? g.loras : [];
+  for(const entry of loras){ const m = pngAsRecord(entry); if(m) meta.loras.push(pngLoraFromModel(m)); }
+}
+function pngIsWorkflow(v){
+  const rec = pngAsRecord(v); if(!rec) return false;
+  return Object.values(rec).some(n=>{ const node = pngAsRecord(n); return !!node && typeof node.class_type==="string"; });
+}
+function pngApplyWorkflow(meta, raw){
+  if(!pngIsWorkflow(raw)) return;
+  const nodes = raw;
+  const nodeOf = link => (Array.isArray(link) && link.length>0) ? (nodes[String(link[0])] ?? null) : null;
+  const conditioningText = (link, depth)=>{
+    if(depth>6) return {text:null, zeroed:false};
+    const node = nodeOf(link); if(!node) return {text:null, zeroed:false};
+    const inputs = node.inputs ?? {}, cls = node.class_type ?? "";
+    if(cls.includes("ConditioningZeroOut")) return {text:null, zeroed:true};
+    if(typeof inputs.text==="string" && cls.includes("CLIPTextEncode")) return {text:inputs.text, zeroed:false};
+    if(cls.includes("ConditioningCombine") || cls.includes("ConditioningConcat")) return conditioningText(inputs.conditioning_1 ?? inputs.conditioning, depth+1);
+    if(inputs.conditioning) return conditioningText(inputs.conditioning, depth+1);
+    if(inputs.positive) return conditioningText(inputs.positive, depth+1);
+    return {text:null, zeroed:false};
+  };
+  const hadGenerationLoras = meta.loras.length > 0;
+  for(const node of Object.values(nodes)){
+    const cls = node.class_type ?? "", inputs = node.inputs ?? {};
+    if(cls==="KSampler" || cls==="KSamplerAdvanced" || cls.includes("SamplerCustom")){
+      meta.steps ??= pngAsNumber(inputs.steps);
+      meta.cfg ??= pngAsNumber(inputs.cfg);
+      meta.sampler ??= pngAsString(inputs.sampler_name);
+      meta.scheduler ??= pngAsString(inputs.scheduler);
+      meta.denoise ??= pngAsNumber(inputs.denoise);
+      meta.ensd ??= pngAsNumber(inputs.ensd);
+      const seed = pngSeedString(inputs.seed) ?? pngSeedString(inputs.noise_seed);
+      if(seed && seed!=="-1") meta.seed ??= seed;
+      const pos = conditioningText(inputs.positive, 0);
+      if(pos.text) meta.prompt ??= pos.text;
+      const neg = conditioningText(inputs.negative, 0);
+      if(neg.text) meta.negative ??= neg.text;
+      if(neg.zeroed) meta.negativeZeroed = true;
+    } else if(cls==="EmptyLatentImage" || cls==="EmptySD3LatentImage"){
+      meta.width ??= pngAsNumber(inputs.width);
+      meta.height ??= pngAsNumber(inputs.height);
+      meta.count ??= pngAsNumber(inputs.batch_size);
+    } else if(cls.includes("LoraLoader")){
+      const name = pngAsString(inputs.lora_name);
+      const weight = pngAsNumber(inputs.strength_model) ?? pngAsNumber(inputs.strength_clip);
+      if(name && !hadGenerationLoras) meta.loras.push({name, modelId:null, modelFileId:null, weight, baseModel:null, hash:null, fileName:name});
+    } else if(cls.includes("VAELoader")){
+      meta.workflowVae ??= pngAsString(inputs.vae_name);
+    } else if(cls.includes("CheckpointLoader")){
+      meta.checkpointName ??= pngAsString(inputs.ckpt_name);
+    } else if(cls.includes("CLIPSetLastLayer")){
+      const stop = pngAsNumber(inputs.stop_at_clip_layer);
+      if(stop!=null) meta.clipSkip ??= Math.abs(stop);
+    }
+  }
+  if(!meta.prompt){
+    for(const node of Object.values(nodes)){
+      if((node.class_type ?? "").includes("CLIPTextEncode") && typeof node.inputs?.text==="string" && node.inputs.text){ meta.prompt = node.inputs.text; break; }
+    }
+  }
+}
+function pngApplyA1111(meta, text){
+  const negMarker = "\nNegative prompt:", stepsMarker = /\nSteps:\s/;
+  let promptPart = text, rest = "";
+  const negIdx = text.indexOf(negMarker);
+  const stepsMatch = text.match(stepsMarker);
+  if(negIdx>=0){
+    promptPart = text.slice(0, negIdx);
+    const after = text.slice(negIdx + negMarker.length);
+    const m = after.match(stepsMarker);
+    if(m && m.index!=null){ meta.negative ??= after.slice(0, m.index).trim() || null; rest = after.slice(m.index+1); }
+    else meta.negative ??= after.trim() || null;
+  } else if(stepsMatch && stepsMatch.index!=null){
+    promptPart = text.slice(0, stepsMatch.index);
+    rest = text.slice(stepsMatch.index+1);
+  }
+  if(promptPart.trim()) meta.prompt ??= promptPart.trim();
+  if(!rest) return;
+  const field = label => { const m = rest.match(new RegExp("(?:^|,\\s*)"+label+":\\s*([^,]*)")); return m && m[1] ? m[1].trim() : null; };
+  meta.steps ??= pngAsNumber(field("Steps"));
+  meta.sampler ??= field("Sampler");
+  meta.scheduler ??= field("Schedule type");
+  meta.cfg ??= pngAsNumber(field("CFG scale"));
+  meta.seed ??= pngSeedString(field("Seed"));
+  meta.clipSkip ??= pngAsNumber(field("Clip skip"));
+  meta.ensd ??= pngAsNumber(field("ENSD"));
+  meta.vae ??= field("VAE");
+  meta.checkpointName ??= field("Model");
+  meta.checkpointHash ??= field("Model hash");
+  meta.denoise ??= pngAsNumber(field("Denoising strength"));
+  const size = field("Size") ? field("Size").match(/(\d+)\s*x\s*(\d+)/) : null;
+  if(size){ meta.width ??= Number(size[1]); meta.height ??= Number(size[2]); }
+}
+function pngEmptyMeta(){
+  return {isPng:false, hasMetadata:false, hasGenerationData:false, source:"png",
+    width:null, height:null, prompt:null, negative:null, negativeZeroed:false, displayPrompt:null,
+    checkpointName:null, checkpointId:null, checkpointFileId:null, checkpointHash:null, baseModel:null,
+    loras:[], steps:null, cfg:null, seed:null, requestedSeed:null, sampler:null, scheduler:null,
+    clipSkip:null, ensd:null, vae:null, workflowVae:null, guidance:null, shift:null, denoise:null,
+    count:null, chunks:[], otherText:[], rawGenerationData:null, rawPromptWorkflow:null,
+    checkedAt:new Date().toISOString()};
+}
+function pngFinalize(meta){
+  if(!meta.seed && meta.requestedSeed && meta.requestedSeed!=="-1") meta.seed = meta.requestedSeed;
+  meta.hasGenerationData = !!(meta.prompt || meta.checkpointName || meta.checkpointId || meta.loras.length || meta.steps!=null || meta.sampler || meta.seed || meta.rawGenerationData || meta.rawPromptWorkflow);
+  if(meta.hasGenerationData) meta.hasMetadata = true;
+  return meta;
+}
+const PNG_MAX_RAW = 20000;
+const pngCap = s => s.length > PNG_MAX_RAW ? s.slice(0, PNG_MAX_RAW) : s;
+function pngMetadataFromTextChunks(chunks, width, height){
+  const meta = pngEmptyMeta();
+  meta.isPng = true; meta.width = width; meta.height = height;
+  meta.chunks = chunks.map(c=>({keyword:c.keyword, type:c.type}));
+  meta.hasMetadata = chunks.some(c=>c.text.trim()!=="");
+  const gen = chunks.find(c=>c.keyword==="generation_data");
+  if(gen){ meta.rawGenerationData = pngCap(gen.text.replace(/\0+$/,"")); pngApplyGenerationJson(meta, pngParseFirstJson(gen.text)); }
+  const workflow = chunks.find(c=>c.keyword==="prompt");
+  if(workflow){
+    const parsed = pngParseFirstJson(workflow.text);
+    if(pngIsWorkflow(parsed)){ meta.rawPromptWorkflow = pngCap(workflow.text.replace(/\0+$/,"")); pngApplyWorkflow(meta, parsed); }
+    else if(workflow.text.trim()) meta.prompt ??= workflow.text.trim();
+  }
+  for(const chunk of chunks){
+    if(chunk===gen || chunk===workflow) continue;
+    const key = chunk.keyword.toLowerCase();
+    if(key==="parameters") pngApplyA1111(meta, chunk.text);
+    else if(key==="description") meta.prompt ??= chunk.text.trim() || null;
+    else if(key==="comment"){
+      const parsed = pngParseFirstJson(chunk.text);
+      if(parsed) pngApplyGenerationJson(meta, parsed); else meta.otherText.push({...chunk, text: pngCap(chunk.text)});
+    }
+    else if(key==="negative_prompt" || key==="negative") meta.negative ??= chunk.text.trim() || null;
+    else if(key==="workflow"){
+      const parsed = pngParseFirstJson(chunk.text);
+      if(pngIsWorkflow(parsed)){ meta.rawPromptWorkflow ??= pngCap(chunk.text.replace(/\0+$/,"")); pngApplyWorkflow(meta, parsed); }
+      else meta.otherText.push({...chunk, text: pngCap(chunk.text)});
+    }
+    else if(chunk.text.trim()) meta.otherText.push({...chunk, text: pngCap(chunk.text)});
+  }
+  return pngFinalize(meta);
+}
+function pngDecodeLatin1(bytes){ let out=""; for(let i=0;i<bytes.length;i++) out += String.fromCharCode(bytes[i]); return out; }
+function pngDecodeText(bytes){
+  try{ return new TextDecoder("utf-8", {fatal:true}).decode(bytes); }
+  catch(e){ return pngDecodeLatin1(bytes); }
+}
+async function pngInflate(bytes){
+  try{
+    const DS = globalThis.DecompressionStream; if(!DS) return null;
+    const stream = new Blob([new Uint8Array(bytes).buffer]).stream().pipeThrough(new DS("deflate"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }catch(e){ return null; }
+}
+async function pngDecodeChunk(type, data){
+  const nul = data.indexOf(0); if(nul<0) return null;
+  const keyword = pngDecodeLatin1(data.subarray(0, nul));
+  if(type==="tEXt") return {keyword, type, text: pngDecodeText(data.subarray(nul+1))};
+  if(type==="zTXt"){
+    const inflated = await pngInflate(data.subarray(nul+2));
+    return inflated ? {keyword, type, text: pngDecodeText(inflated)} : {keyword, type, text:""};
+  }
+  if(type==="iTXt"){
+    let pos = nul+1; const compFlag = data[pos] ?? 0; pos += 2;
+    const langEnd = data.indexOf(0, pos); if(langEnd<0) return null;
+    const transEnd = data.indexOf(0, langEnd+1); if(transEnd<0) return null;
+    const raw = data.subarray(transEnd+1);
+    if(compFlag===1){
+      const inflated = await pngInflate(raw);
+      return inflated ? {keyword, type, text: pngDecodeText(inflated)} : {keyword, type, text:""};
+    }
+    return {keyword, type, text: pngDecodeText(raw)};
+  }
+  return null;
+}
+async function parsePngMetadata(bytes){
+  const meta = pngEmptyMeta();
+  if(bytes.length < 8 || !PNG_SIG.every((b,i)=>bytes[i]===b)) return meta;
+  meta.isPng = true;
+  let width=null, height=null; const chunks=[];
+  let offset = 8;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  while(offset+12 <= bytes.length){
+    const length = view.getUint32(offset);
+    const type = pngDecodeLatin1(bytes.subarray(offset+4, offset+8));
+    const dataStart = offset+8, dataEnd = Math.min(dataStart+length, bytes.length);
+    if(type==="IHDR" && length>=8){ width = view.getUint32(dataStart); height = view.getUint32(dataStart+4); }
+    else if(type==="tEXt" || type==="iTXt" || type==="zTXt"){
+      const chunk = await pngDecodeChunk(type, bytes.subarray(dataStart, dataEnd));
+      if(chunk) chunks.push(chunk);
+    }
+    if(type==="IEND") break;
+    offset = dataStart + length + 4;
+  }
+  const result = pngMetadataFromTextChunks(chunks, width, height);
+  result.checkedAt = meta.checkedAt;
+  return result;
+}
+function renderPngMeta(meta, fileName){
+  const box = $("pngResult");
+  if(!meta.isPng){ box.innerHTML = "<p class='err'>Not a PNG file.</p>"; return; }
+  if(!meta.hasMetadata){
+    box.innerHTML = "<p class='note'>"+esc(fileName||"")+" — PNG "+(meta.width&&meta.height?meta.width+"×"+meta.height+" · ":"")+"no text chunks found; generation data not recorded.</p>";
+    return;
+  }
+  const rows = [];
+  const row = (k,v)=>{ if(v!=null && v!=="") rows.push("<tr><td class='muted' style='vertical-align:top;padding-right:10px'>"+esc(k)+"</td><td>"+esc(String(v))+"</td></tr>"); };
+  row("Prompt", meta.prompt); row("Negative prompt", meta.negative);
+  if(meta.negativeZeroed) row("Negative prompt", "(zeroed in workflow — none used)");
+  row("Checkpoint", meta.checkpointName); row("Checkpoint ID", meta.checkpointId);
+  row("Base model", meta.baseModel);
+  row("LoRAs", meta.loras.map(l=>l.name+(l.weight!=null?" ("+l.weight+")":"")).join(", "));
+  row("Size", meta.width&&meta.height ? meta.width+"×"+meta.height : null);
+  row("Steps", meta.steps); row("CFG", meta.cfg); row("Seed", meta.seed);
+  if(meta.requestedSeed && meta.requestedSeed!==meta.seed) row("Requested seed", meta.requestedSeed);
+  row("Sampler", meta.sampler); row("Scheduler", meta.scheduler);
+  row("Clip skip", meta.clipSkip); row("ENSD", meta.ensd);
+  row("VAE", meta.vae || meta.workflowVae); row("Guidance", meta.guidance);
+  row("Shift", meta.shift); row("Denoise", meta.denoise); row("Count", meta.count);
+  row("Chunks", meta.chunks.map(c=>c.keyword+" ("+c.type+")").join(", "));
+  box.innerHTML = "<p class='ok'>"+esc(fileName||"")+" — metadata found.</p>"
+    + "<table style='font-size:13px;border-collapse:collapse'>"+rows.join("")+"</table>"
+    + "<div class='row' style='margin-top:10px'>"
+    + "<button type='button' id='pngCopyPrompt'>Copy prompt</button>"
+    + "<button type='button' id='pngCopyNeg'>Copy negative</button>"
+    + "<button type='button' id='pngCopyAll'>Copy all</button>"
+    + "<button type='button' class='primary' id='pngApply'>Apply prompt to workspace</button></div>";
+  const copy = async t => { try{ await navigator.clipboard.writeText(t); setStatus("Copied.","ok"); }catch(e){ setStatus("Copy failed: "+e.message,"err"); } };
+  $("pngCopyPrompt").onclick = ()=>copy(meta.prompt||"");
+  $("pngCopyNeg").onclick = ()=>copy(meta.negative||"");
+  $("pngCopyAll").onclick = ()=>copy(JSON.stringify(meta, null, 2));
+  $("pngApply").onclick = ()=>{
+    form.prompt = meta.prompt || form.prompt;
+    if(meta.negative) form.negative = meta.negative;
+    $("prompt").value = form.prompt; $("negative").value = form.negative;
+    saveForm(); window.scrollTo({top:0, behavior:"smooth"});
+    setStatus("PNG prompt applied to the workspace (prompt only — model/settings unchanged).","ok");
+  };
+}
+async function readPngFile(file){
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const meta = await parsePngMetadata(buf);
+  renderPngMeta(meta, file.name);
+  return meta;
+}
+
 function loadForm(){ try{ const s = JSON.parse(localStorage.getItem(LS_FORM)||"null"); if(s && typeof s==="object") return {...DEFAULT_FORM, ...s, loras: Array.isArray(s.loras)?s.loras:[]}; }catch(e){} return {...DEFAULT_FORM, loras:[]}; }
 function saveForm(){ try{ localStorage.setItem(LS_FORM, JSON.stringify({...form, prompt: form.prompt, negative: form.negative})); }catch(e){} }
 function loadGallery(){ try{ return JSON.parse(localStorage.getItem(LS_GAL)||"[]"); }catch(e){ return []; } }
@@ -426,9 +847,12 @@ async function runJob(resolvedInputs, confirmation){
     if(!urls.length) urls = collectOutputUrls(task, []);
     urls = [...new Set(urls)].filter(u=>!u.includes("snapshot")&&!u.includes("thumbnail"));
     if(!urls.length) throw new Error("Task finished but no output URL was returned.");
-    const made = urls.map((u,i)=>({id: Date.now()+"-"+i, url:u, kind: curTool.kind, tool: curTool.name, label: curTool.label, prompt: form.prompt, negative: form.negative, taskId, credits: pendingQuote?pendingQuote.credits:curTool.cost, created: new Date().toISOString(), starred:false, width: form.width, height: form.height}));
-    gallery.unshift(...made); saveGallery(); renderGallery();
-    setStatus("Done — "+made.length+" output"+(made.length>1?"s":"")+" saved to the gallery (URLs expire; download to keep).","ok");
+    const made = urls.map((u,i)=>({id: Date.now()+"-"+i, url:u, kind: curTool.kind, tool: curTool.name, label: curTool.label, prompt: form.prompt, negative: form.negative, taskId, credits: pendingQuote?pendingQuote.credits:curTool.cost, created: new Date().toISOString(), starred:false, width: form.width, height: form.height, local:false}));
+    gallery.unshift(...made);
+    let stored = 0;
+    for(const item of made){ if(await storeLocally(item)) stored++; }
+    saveGallery(); renderGallery();
+    setStatus("Done — "+made.length+" output"+(made.length>1?"s":"")+" saved to the gallery"+(stored?(" ("+stored+" stored locally)"):"")+".","ok");
   }catch(e){ setStatus("Failed: "+esc(e.message),"err"); }
   finally{ $("genBtn").disabled = false; pendingQuote = null; }
 }
@@ -611,19 +1035,21 @@ function syncButtons(){
   $("quoteBtn").textContent = "Get quote · est. "+fmtCredits(curTool.cost);
 }
 /* ---- gallery ---- */
-function renderGallery(){
+async function renderGallery(){
   const g = $("gallery"); g.innerHTML="";
+  await updateStoreInfo();
   $("galCount").textContent = gallery.length ? gallery.length+" item"+(gallery.length>1?"s":"") : "";
   $("galEmpty").style.display = gallery.length ? "none" : "";
-  gallery.forEach(item=>{
+  for(const item of gallery){
     const d = el("div","gitem");
     const thumb = el("div","thumb");
-    if(item.kind==="video"){ const v = el("video"); v.src=item.url; v.controls=true; v.preload="metadata"; thumb.appendChild(v); }
-    else { const im = el("img"); im.src=item.url; im.alt=item.prompt||item.label; im.loading="lazy"; thumb.appendChild(im); }
+    const src = await getLocalUrl(item);
+    if(item.kind==="video"){ const v = el("video"); v.src=src; v.controls=true; v.preload="metadata"; thumb.appendChild(v); }
+    else { const im = el("img"); im.src=src; im.alt=item.prompt||item.label; im.loading="lazy"; thumb.appendChild(im); }
     thumb.onclick = ()=> openViewer(item);
     d.appendChild(thumb);
     const meta = el("div","meta");
-    meta.appendChild(el("p",null,(item.starred?"★ ":"")+item.label+" · "+(item.credits!=null?fmtCredits(item.credits)+" credits · ":"")+new Date(item.created).toLocaleDateString()));
+    meta.appendChild(el("p",null,(item.starred?"★ ":"")+item.label+(item.local?" · stored locally":"")+" · "+(item.credits!=null?fmtCredits(item.credits)+" credits · ":"")+new Date(item.created).toLocaleDateString()));
     const pp = el("p",null,item.prompt||""); pp.title = item.prompt||""; meta.appendChild(pp);
     const acts = el("div","acts");
     const mk = (label, fn)=>{ const b=el("button",null,label); b.type="button"; b.onclick=fn; acts.appendChild(b); };
@@ -632,9 +1058,9 @@ function renderGallery(){
     mk("Remix", ()=>{ remix(item); });
     mk("Copy prompt", async ()=>{ try{ await navigator.clipboard.writeText(item.prompt||""); setStatus("Prompt copied.","ok"); }catch(e){ setStatus("Copy failed: "+e.message,"err"); } });
     mk("Download", ()=>downloadItem(item));
-    mk("Delete", ()=>{ gallery = gallery.filter(x=>x!==item); saveGallery(); renderGallery(); });
+    mk("Delete", ()=>{ gallery = gallery.filter(x=>x!==item); if(item.local) idbDelete(item.id).catch(()=>{}); if(blobUrls[item.id]){ URL.revokeObjectURL(blobUrls[item.id]); delete blobUrls[item.id]; } saveGallery(); renderGallery(); });
     meta.appendChild(acts); d.appendChild(meta); g.appendChild(d);
-  });
+  }
 }
 function remix(item){
   const t = TOOLS.find(x=>x.name===item.tool);
@@ -647,6 +1073,16 @@ function remix(item){
 }
 async function downloadItem(item){
   try{
+    if(item.local){
+      const blob = await idbGet(item.id);
+      if(blob){
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "ta-studio-"+(item.taskId||item.id)+(item.kind==="video"?".mp4":".png");
+        a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
+        return;
+      }
+    }
     const res = await fetch(item.url);
     if(!res.ok) throw new Error("HTTP "+res.status);
     const blob = await res.blob();
@@ -673,11 +1109,11 @@ function vFit(){
   m.style.width = iw+"px"; m.style.height = ih+"px";
   vState.zoom = s; vState.x=0; vState.y=0; vApply();
 }
-function openViewer(item){
+async function openViewer(item){
   vState = {zoom:null, rot:0, x:0, y:0, item};
   const stage = $("vStage"); stage.innerHTML="";
   const m = item.kind==="video" ? document.createElement("video") : document.createElement("img");
-  m.src = item.url; if(item.kind==="video"){ m.controls=true; m.loop=true; }
+  m.src = await getLocalUrl(item); if(item.kind==="video"){ m.controls=true; m.loop=true; }
   m.style.maxWidth="none"; m.style.maxHeight="none";
   stage.appendChild(m);
   $("vInfo").textContent = item.label+" · "+(item.width&&item.height?item.width+"×"+item.height+" · ":"")+esc(item.taskId||"");
@@ -716,10 +1152,28 @@ function init(){
     for(const f of files){
       if(refs.length>=max){ alert("This tool takes at most "+max+" reference file"+(max>1?"s":"")+"."); break; }
       refs.push({file:f, name:f.name, type:f.type||"application/octet-stream", previewUrl: URL.createObjectURL(f)});
+      if(f.type==="image/png"){ readPngFile(f).catch(()=>{}); }
     }
     e.target.value=""; renderRefs();
   });
-  $("clearGallery").onclick = ()=>{ if(!gallery.length) return; if(confirm("Clear the whole gallery in this browser? (Downloaded files are unaffected.)")){ gallery=[]; saveGallery(); renderGallery(); } };
+  $("clearGallery").onclick = ()=>{ if(!gallery.length) return; if(confirm("Clear the whole gallery in this browser? (Downloaded files are unaffected.)")){ const ids = gallery.filter(x=>x.local).map(x=>x.id); gallery=[]; saveGallery(); renderGallery(); if(ids.length) idbClear().catch(()=>{}); } };
+  $("clearLocal").onclick = async ()=>{
+    if(!gallery.some(x=>x.local)){ setStatus("No images stored locally.","note"); return; }
+    if(!confirm("Delete locally stored image copies? Gallery entries stay (signed URLs may have expired).")) return;
+    await idbClear().catch(()=>{});
+    for(const id of Object.keys(blobUrls)){ URL.revokeObjectURL(blobUrls[id]); delete blobUrls[id]; }
+    gallery.forEach(x=>{ x.local=false; });
+    saveGallery(); renderGallery(); setStatus("Local image copies cleared.","note");
+  };
+  $("pngReadBtn").onclick = async ()=>{
+    const f = $("pngFile").files && $("pngFile").files[0];
+    if(!f){ setStatus("Choose a PNG file first.","err"); return; }
+    try{ await readPngFile(f); }catch(e){ $("pngResult").innerHTML = "<p class='err'>Failed to read PNG: "+esc(e.message)+"</p>"; }
+  };
+  $("pngFile").addEventListener("change", async e=>{
+    const f = e.target.files && e.target.files[0];
+    if(f) { try{ await readPngFile(f); }catch(err){ $("pngResult").innerHTML = "<p class='err'>Failed to read PNG: "+esc(err.message)+"</p>"; } }
+  });
   $("vClose").onclick = closeViewer;
   $("vZoomIn").onclick = ()=>{ if(vState.zoom===null) vState.zoom=1; vState.zoom=Math.min(8, vState.zoom*1.25); vApply(); };
   $("vZoomOut").onclick = ()=>{ if(vState.zoom===null) vState.zoom=1; vState.zoom=Math.max(0.05, vState.zoom/1.25); vApply(); };

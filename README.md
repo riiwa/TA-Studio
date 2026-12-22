@@ -48,7 +48,9 @@ are plain: no presets, no seeded history, no bundled prompts.
   stay deleted — import never resurrects them.
 - **Civitai link resolve** — paste a Civitai model / image / post link and
   resolve it to the real file (`scripts/civitai_resolve.py`).
-- **PNG metadata** — reads generation data from PNG text chunks on demand.
+- **PNG metadata** — reads generation data from PNG text chunks on demand
+  (in the static version too: the **PNG metadata** card, plus auto-read
+  when a PNG is added as a reference).
 - **Recipes** — save your own current setup as a named recipe. None are
   bundled.
 - **Adjustable desktop workspace** — drag the workspace/gallery divider
@@ -104,14 +106,28 @@ No credits are spent by importing, browsing, or opening the Studio.
    (quote-required tools) and confirm the exact credits, or
    **Generate** (preset tools run at their shown estimated cost).
 4. The gallery (URLs + prompts) lives in the same browser's
-   `localStorage`. Outputs are signed TensorArt URLs and expire —
-   download the files you want to keep. Star / View (full-screen,
-   zoom / rotate / fit / 100% / reset) / Remix / Copy prompt /
-   Download / Delete are all in the gallery.
+   `localStorage`, and finished outputs are also saved **locally in
+   IndexedDB** as image blobs, so the gallery keeps working after the
+   signed TensorArt URLs expire. The Gallery header shows how much is
+   stored locally (bytes used / quota); **Clear local images** deletes
+   the local copies (gallery entries stay), **Clear gallery** removes
+   everything. If IndexedDB is unavailable (e.g. private mode) the
+   gallery falls back to URL-only behaviour and says so. Star / View
+   (full-screen, zoom / rotate / fit / 100% / reset) / Remix / Copy
+   prompt / Download / Delete are all in the gallery.
+5. **PNG metadata** — the **PNG metadata** card reads generation data
+   from a PNG file's text chunks (tEXt / iTXt / zTXt): TensorArt
+   `generation_data`, ComfyUI workflow, or A1111 parameters — prompt,
+   negative, seed, steps, CFG, sampler, scheduler, checkpoint, LoRAs,
+   size — with Copy prompt / Copy negative / Copy all and **Apply
+   prompt to workspace** (prompt only). It also auto-reads a PNG when
+   you add it as a reference. Read on demand only, in the browser;
+   nothing is uploaded. PNGs with no text chunks report "not
+   recorded" and no values are invented.
 
 What the static version does **not** include (fullstack-only): import
-earlier generations, Civitai link resolving, PNG-metadata reading, saved
-recipes, folders, and server-side storage. The API flow is identical:
+earlier generations, Civitai link resolving, saved recipes, folders,
+and server-side storage. The API flow is identical:
 `file/upload` → `task/quote` (quote-required tools) → `task` →
 `task/query` polling, all direct browser calls with the
 `Echo-Access-Key` header.
@@ -120,6 +136,11 @@ recipes, folders, and server-side storage. The API flow is identical:
 
 ```
 static/ta-studio.html   Static version — single self-contained file, all 35 tools
+static/test-static.mjs   Node tests for the static version (script compiles,
+                         35 tools, PNG parser, IndexedDB wiring, no secrets);
+                         run with `node static/test-static.mjs`, also run by
+                         GitHub Actions on every push touching static/
+.github/workflows/  test-static.yml — GitHub Actions workflow for the above
 client/src/        React app (App.tsx, tools.ts — the 35-tool catalog, viewer)
 client/src/assets/ TA logo SVG
 server/src/        actions.ts (all Studio actions; HISTORY array seeds imports), schema.ts, pngMetadata.ts
