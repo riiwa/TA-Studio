@@ -27,6 +27,58 @@ const jobSummary = z.object({
   error: z.string().nullable(),
 });
 type JobRow = typeof schema.jobs.$inferSelect;
+
+// Three sites, one catalog. The key prefix decides the site and the
+// endpoint (longest-prefix-first: ak_tensorhub_ before ak_tensor_):
+// ak_tensor_ -> TensorArt (openapi.tensor.art), ak_tensorhub_ ->
+// TensorHub (api.tensorhub.art), ak_tusi_ -> Tusi (openapi.tusiart.cn).
+// A key only works on its own site — cross-site requests return 403.
+// The fullstack app holds no keys: generation goes through the agent
+// bridge with the vault key, and the site travels with the job (formJson)
+// so the bridge validates routing before sending anything.
+type Site = "tensor" | "tensorhub" | "tusi";
+const SITES: Record<Site, string> = {
+  tensor: "TensorArt", tensorhub: "TensorHub", tusi: "Tusi",
+};
+const SITE_ENUM = z.enum(["tensor", "tensorhub", "tusi"]);
+function jobSite(job: JobRow): Site {
+  try {
+    const parsed = JSON.parse(job.formJson) as { site?: unknown };
+    if (parsed.site === "tensorhub" || parsed.site === "tusi") return parsed.site;
+  } catch { /* no recorded site — TensorArt default */ }
+  return "tensor";
+}
+
+// Credit balance for one site, as returned by POST account/balance
+// (read-only, 0 credits): total = daily + purchased + activity;
+// dailyResetAt is epoch seconds, 0 = none; activity credits are
+// limited-time event credits, spent first. Some models (e.g. Anima)
+// draw purchasedCredits only; insufficient credits = HTTP 402.
+const balanceEntry = z.object({
+  site: SITE_ENUM,
+  totalAvailableCredits: z.number().nullable(),
+  dailyCredits: z.number().nullable(),
+  dailyResetAt: z.number().nullable(),
+  purchasedCredits: z.number().nullable(),
+  activityCredits: z.number().nullable(),
+  checkedAt: z.string(),
+  error: z.string().nullable(),
+});
+type BalanceEntry = z.infer<typeof balanceEntry>;
+async function loadBalances(ctx: Ctx): Promise<Record<string, BalanceEntry>> {
+  const rows = await ctx.db<typeof schema>().select().from(schema.kv)
+    .where(eq(schema.kv.key, "balances"));
+  if (!rows[0]) return {};
+  try {
+    const parsed = JSON.parse(rows[0].value) as Record<string, unknown>;
+    const out: Record<string, BalanceEntry> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      const e = balanceEntry.safeParse(v);
+      if (e.success) out[k] = e.data;
+    }
+    return out;
+  } catch { return {}; }
+}
 const summarize = (j: JobRow): z.infer<typeof jobSummary> => ({
   id: j.id,
   status: j.status,
@@ -276,20 +328,6 @@ async function loadLastConfig(ctx: Ctx): Promise<{ configJson: string; updatedAt
   return { configJson: rows[0].value, updatedAt: rows[0].updatedAt.toISOString() };
 }
 
-// Header pill label, user-adjustable and persisted in kv so it survives
-// reloads and devices. The pill shows this label plus today's date
-// (computed in the client, so it rolls over daily). It is NOT a credit
-// balance: the TensorArt API has no balance endpoint, so no credit
-// count is fetched or shown here — per-generation costs still come
-// from the quote flow.
-const DEFAULT_PILL_LABEL = "xxxx";
-async function loadPillLabel(ctx: Ctx): Promise<string> {
-  const rows = await ctx.db<typeof schema>().select().from(schema.kv)
-    .where(eq(schema.kv.key, "pill-label"));
-  const label = rows[0]?.value.trim();
-  return label ? label : DEFAULT_PILL_LABEL;
-}
-
 // The credential-egress template rejects request bodies containing JSON
 // escape sequences (\n, \t, \", \\): a prompt with line breaks, tabs,
 // quotes or backslashes made every quote fail with "failed to render
@@ -326,7 +364,7 @@ async function payloadUrl(ctx: Ctx, job: JobRow): Promise<string> {
   const inputs = await ctx.db<typeof schema>().select().from(schema.jobInputs)
     .where(eq(schema.jobInputs.jobId, job.id));
   const payload = {
-    jobId: job.id, toolName: job.toolName,
+    jobId: job.id, toolName: job.toolName, site: jobSite(job),
     inputs: JSON.parse(cleanInputsJson(job.inputsJson)) as unknown,
     quoteConfirmation: job.quoteConfirmation,
     refs: await Promise.all(inputs.map(async (i) => ({
@@ -762,7 +800,7 @@ export const Actions = {
         checkedAt: z.string(),
       }).nullable(),
       logo: logoResponse,
-      pillLabel: z.string(),
+      balances: z.record(z.string(), balanceEntry),
       lastConfig: z.object({
         configJson: z.string(), updatedAt: z.string(),
       }).nullable(),
@@ -834,7 +872,7 @@ export const Actions = {
         })),
         connection,
         logo: await logoOut(ctx, await loadLogo(ctx)),
-        pillLabel: await loadPillLabel(ctx),
+        balances: await loadBalances(ctx),
         lastConfig: await loadLastConfig(ctx),
       };
     },
@@ -900,19 +938,60 @@ export const Actions = {
     },
   }),
 
-  setPillLabel: defineAction({
-    description: "Saves the user-adjustable header pill label so it persists across reloads.",
-    request: z.object({ label: z.string().trim().min(1).max(40) }),
-    response: z.object({ ok: z.boolean(), pillLabel: z.string() }),
+  checkBalance: defineAction({
+    description: "Asks the agent to check the credit balance for one site (read-only, 0 credits) and save it for the header pill.",
+    request: z.object({ site: SITE_ENUM }),
+    response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
+      const site = args.site;
+      await ctx.agent.spawnTask(
+        [
+          `TA Studio balance check for ${SITES[site]} (site "${site}"). Read-only — spend nothing, submit nothing.`,
+          `1. Run: python3 ~/workspace/custom-skills/tensorart-generate/scripts/check_balance.py`,
+          `   That script routes by the configured key's prefix and prints one JSON line: {"site": ..., "totalAvailableCredits": ..., "dailyCredits": ..., "dailyResetAt": ..., "purchasedCredits": ..., "activityCredits": ...}.`,
+          `2. If the script reports no key file, fall back to the vault helper for the TensorArt site only: ${HELPER} account/balance '{}' — then use site "tensor" in the save call.`,
+          `3. Call the artifact action saveBalance on slug "tensorart-studio" with {"site": "<site as returned by the API>", "totalAvailableCredits": <n>, "dailyCredits": <n>, "dailyResetAt": <n>, "purchasedCredits": <n>, "activityCredits": <n>}. If the returned site does not match the requested site "${site}", save it anyway with the returned site and say so in your reply — do not re-run with another key.`,
+          `4. If both paths fail, call saveBalance with {"site": "${site}", "error": "<plain reason>"}. Do not retry.`,
+        ].join("\n"),
+        { expectsAction: "saveBalance" },
+      );
+      return { ok: true };
+    },
+  }),
+
+  saveBalance: defineAction({
+    description: "Saves a checked credit balance for one site (from the agent's balance check).",
+    request: z.object({
+      site: SITE_ENUM,
+      totalAvailableCredits: z.number().nonnegative().nullable().optional(),
+      dailyCredits: z.number().nonnegative().nullable().optional(),
+      dailyResetAt: z.number().int().nonnegative().nullable().optional(),
+      purchasedCredits: z.number().nonnegative().nullable().optional(),
+      activityCredits: z.number().nonnegative().nullable().optional(),
+      error: z.string().max(500).nullable().optional(),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const balances = await loadBalances(ctx);
+      balances[args.site] = {
+        site: args.site,
+        totalAvailableCredits: args.totalAvailableCredits ?? null,
+        dailyCredits: args.dailyCredits ?? null,
+        dailyResetAt: args.dailyResetAt ?? null,
+        purchasedCredits: args.purchasedCredits ?? null,
+        activityCredits: args.activityCredits ?? null,
+        checkedAt: new Date().toISOString(),
+        error: args.error ?? null,
+      };
+      const value = JSON.stringify(balances);
       await ctx.db<typeof schema>().insert(schema.kv)
-        .values({ key: "pill-label", value: args.label })
+        .values({ key: "balances", value })
         .onConflictDoUpdate({
           target: schema.kv.key,
-          set: { value: args.label, updatedAt: new Date() },
+          set: { value, updatedAt: new Date() },
         });
       ctx.invalidateQueries();
-      return { ok: true, pillLabel: args.label };
+      return { ok: true };
     },
   }),
 
@@ -920,7 +999,7 @@ export const Actions = {
     description: "Returns a job's inputs and reference files for the generation agent.",
     request: z.object({ jobId: z.number().int().positive() }),
     response: z.object({
-      jobId: z.number(), toolName: z.string(), toolLabel: z.string(),
+      jobId: z.number(), toolName: z.string(), toolLabel: z.string(), site: SITE_ENUM,
       status: z.string(), inputsJson: z.string(),
       quoteCredits: z.number().nullable(), quoteConfirmation: z.string().nullable(),
       estimatedCost: z.number().nullable(),
@@ -934,7 +1013,7 @@ export const Actions = {
       const inputs = await ctx.db<typeof schema>().select().from(schema.jobInputs)
         .where(eq(schema.jobInputs.jobId, job.id));
       return {
-        jobId: job.id, toolName: job.toolName, toolLabel: job.toolLabel,
+        jobId: job.id, toolName: job.toolName, toolLabel: job.toolLabel, site: jobSite(job),
         status: job.status, inputsJson: job.inputsJson,
         quoteCredits: job.quoteCredits, quoteConfirmation: job.quoteConfirmation,
         estimatedCost: job.estimatedCost,
@@ -1049,7 +1128,7 @@ export const Actions = {
   }),
 
   quoteJob: defineAction({
-    description: "Quotes a draft job on TensorArt via the agent (spends nothing); the exact credits land in the jobs list for confirmation.",
+    description: "Quotes a draft job on its site via the agent (spends nothing); the exact credits land in the jobs list for confirmation.",
     request: z.object({ jobId: z.number().int().positive() }),
     response: jobSummary,
     async handler(ctx, args) {
@@ -1066,7 +1145,7 @@ export const Actions = {
       const url = await payloadUrl(ctx, updated);
       await ctx.agent.spawnTask(
         [
-          `TA Studio job ${job.id} (${job.toolLabel}): get a TensorArt quote. Spend nothing, submit nothing.`,
+          `TA Studio job ${job.id} (${job.toolLabel}): get a quote on ${SITES[jobSite(job)]} (site "${jobSite(job)}"). Spend nothing, submit nothing. Route to that site only — if the configured key belongs to a different site, fail with a clear error instead of sending a cross-site request.`,
           `1. Run exactly this one command (it downloads the job payload, uploads any reference files, quotes, and prints one JSON line):`,
           `${JOB_SCRIPT} quote '${url}'`,
           `2. If it prints {"ok": true, ...}: for each entry in "uploaded", call artifact action setUploadedUrl on slug "tensorart-studio" with {"jobId": ${job.id}, "idx": <idx>, "url": "<url>"}. Then call saveQuote with {"jobId": ${job.id}, "credits": <credits>, "confirmation": "<confirmation>", "detailJson": <detailJson or null>}.`,
@@ -1101,7 +1180,7 @@ export const Actions = {
   }),
 
   runJob: defineAction({
-    description: "Submits a job to TensorArt via the agent, spending credits; quoted jobs run with their confirmed quote.",
+    description: "Submits a job to its site via the agent, spending credits; quoted jobs run with their confirmed quote.",
     request: z.object({ jobId: z.number().int().positive() }),
     response: jobSummary,
     async handler(ctx, args) {
@@ -1114,7 +1193,7 @@ export const Actions = {
       const url = await payloadUrl(ctx, updated);
       await ctx.agent.spawnTask(
         [
-          `TA Studio job ${job.id} (${job.toolLabel}): generate on TensorArt. The user confirmed ${job.quoteConfirmation ? `the quote of ${job.quoteCredits} credits` : `this preset generation (estimated ${job.estimatedCost ?? "?"} credits)`} in the UI.`,
+          `TA Studio job ${job.id} (${job.toolLabel}): generate on ${SITES[jobSite(job)]} (site "${jobSite(job)}"). Route to that site only — if the configured key belongs to a different site, fail with a clear error instead of sending a cross-site request. The user confirmed ${job.quoteConfirmation ? `the quote of ${job.quoteCredits} credits` : `this preset generation (estimated ${job.estimatedCost ?? "?"} credits)`} in the UI.`,
           `1. Run exactly this one command ONCE (it downloads the job payload, uploads any reference files, submits once, polls to completion, downloads the outputs, and prints one JSON line). Video may take minutes — let it run to completion, do not kill or re-run it:`,
           `${JOB_SCRIPT} run '${url}'`,
           `2. If it prints {"ok": true, ...}: for each entry in "uploaded", call artifact action setUploadedUrl on slug "tensorart-studio" with {"jobId": ${job.id}, "idx": <idx>, "url": "<url>"}. Then call saveJobResult with {"jobId": ${job.id}, "taskId": "<taskId>", "outputs": [{"filename": "<filename>", "contentType": "<contentType>", "dataBase64": {"$file": "<path>"}}, ...]} using every entry in "files".`,

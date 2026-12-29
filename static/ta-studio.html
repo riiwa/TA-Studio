@@ -13,6 +13,17 @@ header h1{font-size:18px;margin:0}
 header h1 span{color:var(--accent)}
 header .tag{color:var(--dim);font-size:12px}
 .keybox{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pill{display:flex;align-items:center;gap:2px;background:var(--accent2);color:#fff;border-radius:999px;padding:0;border:none;font-size:14px;font-weight:600}
+.pill .pill-body{display:flex;align-items:center;gap:6px;padding:.5rem .2rem .5rem .9rem;background:none;border:none;color:#fff;font:inherit;cursor:pointer;min-height:0}
+.pill .pill-refresh{padding:.4rem .7rem;background:none;border:none;color:#fff;cursor:pointer;font:inherit;min-height:0;border-radius:999px}
+.pill .pill-refresh:hover{background:rgba(255,255,255,.2)}
+.pill .pill-refresh:disabled{opacity:.5;cursor:wait}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.7);display:none;align-items:flex-start;justify-content:center;z-index:60;padding:20px;overflow:auto}
+.modal.open{display:flex}
+.modal .box{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;max-width:560px;width:100%}
+.sitecard{border:1px solid var(--border);border-radius:10px;padding:10px;margin-top:8px}
+.sitecard.sel{border-color:var(--accent)}
+.sitecard input[type=password],.sitecard input[type=text]{width:100%}
 .keybox input[type=password],.keybox input[type=text]{width:280px;max-width:60vw}
 input,select,textarea{background:var(--surface3);border:1px solid var(--border);border-radius:10px;color:var(--text);padding:.45rem .65rem;font-size:14px}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--accent2);outline-offset:0}
@@ -75,18 +86,19 @@ footer{padding:16px;color:var(--dim);font-size:12px}
 <body>
 <header>
   <h1>TA Studio <span>· static</span></h1>
-  <span class="tag">35 TensorArt tools · quote-first · plain build, no presets</span>
+  <span class="tag">36 tools · TensorArt / TensorHub / Tusi · quote-first · plain build, no presets</span>
   <div class="keybox">
-    <input id="apiKey" type="password" placeholder="TensorArt access key (ak_tensor_…)" autocomplete="off">
-    <button id="saveKey" type="button">Save key</button>
-    <button id="clearKey" type="button" class="danger">Forget</button>
+    <div class="pill">
+      <button id="pillBody" type="button" class="pill-body" aria-label="Site and credits — tap to change site"><span id="pillSite">TensorArt</span><span style="color:rgba(255,255,255,.8)">·</span><span id="pillCredits">— credits</span></button>
+      <button id="pillRefresh" type="button" class="pill-refresh" aria-label="Re-check balance" title="Re-check balance">↻</button>
+    </div>
   </div>
 </header>
 <main>
   <section id="workspace">
     <div class="card">
       <h2>Workspace</h2>
-      <p class="note">Your key is stored <b>only</b> in this browser's localStorage, on your own device. It is sent only to <code>openapi.tensor.art</code> — nowhere else. Prompts are used exactly as written; nothing is softened or censored.</p>
+      <p class="note">Your keys are stored <b>only</b> in this browser's localStorage, one per site, on your own device. Each key is sent only to its own site's API (<code id="apiBaseNote">openapi.tensor.art</code>) — nowhere else. Prompts are used exactly as written; nothing is softened or censored.</p>
       <div id="keyState" class="note"></div>
       <label>Tool group</label>
       <div class="row" id="groupTabs" role="tablist"></div>
@@ -115,7 +127,7 @@ footer{padding:16px;color:var(--dim);font-size:12px}
     </div>
     <div class="card">
       <h2>How this page talks to TensorArt</h2>
-      <p class="note">Direct browser calls to <code>https://openapi.tensor.art/openworks/v1</code> with your key as the <code>Echo-Access-Key</code> header:</p>
+      <p class="note">Direct browser calls to <code id="apiBaseFull">https://openapi.tensor.art/openworks/v1</code> (the active site's base) with your key as the <code>Echo-Access-Key</code> header:</p>
       <ol class="note">
         <li><code>POST file/upload</code> — get a presigned URL, PUT each reference file, use the returned <code>displayUrl</code>.</li>
         <li><code>POST task/quote</code> — quote-required tools only. Shows exact credits + canvas, you confirm.</li>
@@ -166,16 +178,68 @@ footer{padding:16px;color:var(--dim);font-size:12px}
   </div>
   <div class="stage" id="vStage"></div>
 </div>
-<footer>TA Studio (static) — MIT. Tool list and defaults follow <a href="https://github.com/Tensor-Art/tensorart-skills" style="color:var(--accent2)">Tensor-Art/tensorart-skills</a> (tensorart-generate, commit d1922ef, REQ-252) and the live <code>tool/list</code> catalog (35 tools).</footer>
+<div id="siteModal" class="modal" role="dialog" aria-label="Site and credits">
+  <div class="box">
+    <h2 style="margin:0 0 8px">Site &amp; credits</h2>
+    <p class="note">Generation and quotes run on the selected site with that site's key. Keys are stored <b>only</b> in this browser's localStorage, one per site, and sent only to that site's API — nowhere else. A key only works on its own site; the prefix is checked before any request is sent.</p>
+    <div id="siteCards"></div>
+    <div class="row" style="margin-top:12px">
+      <button id="siteDone" type="button" class="primary" style="flex:1">Done</button>
+    </div>
+  </div>
+</div>
+<footer>TA Studio (static) — MIT. Tool list and defaults follow <a href="https://github.com/Tensor-Art/tensorart-skills" style="color:var(--accent2)">Tensor-Art/tensorart-skills</a> (tensorart-generate, commit 7f9c35c, REQ-273) and the live <code>tool/list</code> catalog (36 tools).</footer>
 <script>
 "use strict";
 /* TA Studio static — single file, no build step, no dependencies.
-   API: https://openapi.tensor.art/openworks/v1, auth header Echo-Access-Key.
-   Key lives only in this browser's localStorage. No presets, no seeded data. */
-const API_BASE = "https://openapi.tensor.art/openworks/v1";
-const LS_KEY = "ta-studio-static-key";
+   APIs: TensorArt https://openapi.tensor.art/openworks/v1,
+   TensorHub https://api.tensorhub.art/openworks/v1 (note api., not openapi.),
+   Tusi https://openapi.tusiart.cn/openworks/v1 — auth header Echo-Access-Key.
+   Keys live only in this browser's localStorage, one per site. No presets,
+   no seeded data. */
+const LS_KEY = "ta-studio-static-key"; // legacy single-key storage; migrated to per-site keys on load
 const LS_GAL = "ta-studio-static-gallery";
 const LS_FORM = "ta-studio-static-form";
+
+/* ---- sites & balance (pure helpers — unit-tested in test-static.mjs) ---- */
+const SITES = {
+  tensor: {label:"TensorArt", base:"https://openapi.tensor.art/openworks/v1", prefix:"ak_tensor_", lsKey:"ta-studio-api-key-tensor"},
+  tensorhub: {label:"TensorHub", base:"https://api.tensorhub.art/openworks/v1", prefix:"ak_tensorhub_", lsKey:"ta-studio-api-key-tensorhub"},
+  tusi: {label:"Tusi", base:"https://openapi.tusiart.cn/openworks/v1", prefix:"ak_tusi_", lsKey:"ta-studio-api-key-tusi"},
+};
+const SITE_ORDER = ["tensor","tensorhub","tusi"];
+const LS_SITE = "ta-studio-site";
+const LS_BAL_PREFIX = "ta-studio-balance-";
+/* Longest-prefix-first, so ak_tensorhub_ never matches ak_tensor_. */
+function siteOfKey(key){
+  const k = String(key||"").trim();
+  const sites = [...SITE_ORDER].sort((a,b)=>SITES[b].prefix.length - SITES[a].prefix.length);
+  for(const s of sites) if(k.startsWith(SITES[s].prefix)) return s;
+  return null;
+}
+/* Prefix validation against the selected site. Empty key = neutral (null:
+   no request, no error). Returns the exact user-facing message or null.
+   Never logs the key. */
+function keySiteError(key, site){
+  const k = String(key||"").trim();
+  if(!k) return null;
+  const found = siteOfKey(k);
+  if(!found) return "This key doesn't start with `ak_tensor_`, `ak_tensorhub_`, or `ak_tusi_`. Check for a missing character or a truncated paste — no request was sent.";
+  if(found !== site){
+    const f = SITES[found], s = SITES[site];
+    return "This key starts with `"+f.prefix+"` — that's a "+f.label+" key, but "+s.label+" is selected. No request was sent. Switch to "+f.label+", or paste a "+s.label+" key (`"+s.prefix+"`).";
+  }
+  return null;
+}
+/* Daily reset epoch seconds in WIB; 0 (or missing) means no reset — never
+   render epoch 1970. */
+function formatResetWIB(epoch){
+  if(!epoch) return "—";
+  return new Date(epoch*1000).toLocaleString("en-GB", {timeZone:"Asia/Jakarta", day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"}) + " WIB";
+}
+function animaWarning(bal){
+  return !!(bal && bal.purchasedCredits === 0);
+}
 const DIT = ["euler","euler_ancestral","heun","heunpp2","dpm_2","dpm_2_ancestral","lms","dpm_fast","dpm_adaptive","dpmpp_2s_ancestral","dpmpp_sde_gpu","dpmpp_2m","dpmpp_2m_sde_gpu","dpmpp_3m_sde_gpu","ddpm","lcm","restart","ddim","uni_pc","uni_pc_bh2","res_multistep","er_sde"];
 const UNET = [...DIT.slice(0,17),"euler_dy","euler_smea_dy",...DIT.slice(17)];
 const SCHED = ["normal","karras","sgm_uniform","exponential","simple","ddim_uniform","beta","linear_quadratic"];
@@ -183,7 +247,7 @@ const MOSS_S = ["er_sde","euler","heun","heunpp2","exp_heun_2_x0","dpmpp_sde","d
 const MOSS_SCH = ["simple","sgm_uniform","beta","normal","linear_quadratic"];
 const SMART_ASPECTS = ["auto","21:9","16:9","4:3","3:2","1:1","9:16","3:4","2:3","5:4","4:5"];
 const IMG_ACCEPT = "image/png,image/jpeg,image/webp";
-/* Tool catalog — same 35 tools, names, defaults, enums and costs as the
+/* Tool catalog — same 36 tools, names, defaults, enums and costs as the
    fullstack version (client/src/tools.ts), verified via live tool/list. */
 const TOOLS = [
 {name:"community_text2image",label:"Community Checkpoint",group:"Text2Img",kind:"image",cost:1.0,quote:true,variant:"community",blurb:"Any published checkpoint by version ID — SD 1.5, SDXL, Illustrious, Pony, KREA_2, FLUX, Qwen-Image-2.1, MOSS, Z-Image, Anima. Full control + LoRAs."},
@@ -198,6 +262,7 @@ const TOOLS = [
 {name:"strong_text2image_nano_banana2",label:"Nano Banana 2",group:"Text2Img",kind:"image",cost:54.2,quote:false,variant:"smart",blurb:"Simple API model — prompt, size, aspect. No settings panel.",selects:[{key:"size",label:"Size",values:["1K","2K","4K"],def:"1K"},{key:"aspect",label:"Aspect",values:SMART_ASPECTS,def:"auto"}],defaults:{aspect:"auto",size:"1K"}},
 {name:"strong_text2image_wan27",label:"Wan 2.7 Image",group:"Text2Img",kind:"image",cost:11.0,quote:false,variant:"smart",blurb:"Simple API model — prompt, size, aspect.",selects:[{key:"size",label:"Size",values:["1K","2K"],def:"1K"},{key:"aspect",label:"Aspect",values:[...SMART_ASPECTS,"Keep"],def:"auto"}],defaults:{aspect:"auto",size:"1K"}},
 {name:"community_img2img",label:"Community Checkpoint Img2Img",group:"Img2Img",kind:"image",cost:1.0,quote:true,variant:"community",blurb:"Restyle a source image with any published checkpoint + LoRAs. Qwen-Image-2.1 checkpoints are rejected here — use Edit.",refs:{min:1,max:1,accept:IMG_ACCEPT,label:"Source image"},defaults:{width:768,height:1344,steps:10,denoise:0.65}},
+{name:"community_image_edit",label:"Community Checkpoint Edit",group:"Edit",kind:"image",cost:1.0,quote:true,variant:"community",blurb:"Instruction editing with 1–10 ordered images and any published Qwen-Image-2.1 or FLUX.3-Image-Klein checkpoint by version ID. Resolution 1MP/2MP/4MP. FLUX.3-Image-Klein checkpoints lock sampler euler / scheduler simple — the quote rejects other values.",refs:{min:1,max:10,accept:IMG_ACCEPT,label:"Reference images"},defaults:{steps:25,cfg:1,sampler:"euler",scheduler:"simple",resolution:"1MP"}},
 {name:"image_edit_qwen_image_21",label:"Qwen-Image 2.1 Edit",group:"Edit",kind:"image",cost:3.0,quote:true,variant:"qwenEdit",blurb:"Instruction editing with 1–10 reference images. Refer to them as <image1>, <image2>… Output keeps the first image's aspect ratio.",refs:{min:1,max:10,accept:IMG_ACCEPT,label:"Reference images"},defaults:{steps:25,cfg:1,sampler:"euler",scheduler:"simple",resolution:"1MP"}},
 {name:"image_edit_qwen_image_21_turbo",label:"Qwen-Image 2.1 Turbo Edit",group:"Edit",kind:"image",cost:1.2,quote:true,variant:"qwenEdit",blurb:"Fast 8-step multi-image editing, Qwen-Image 2.1 Turbo (int8). 1–10 ordered images — refer to them as <image1>, <image2>… Output keeps Image 1's aspect ratio (EXIF-corrected), snapped to a 32px grid. Quote confirms exact credits and canvas size.",refs:{min:1,max:10,accept:IMG_ACCEPT,label:"Reference images"},defaults:{steps:8,cfg:1,sampler:"dpmpp_sde_gpu",scheduler:"linear_quadratic",resolution:"1MP"}},
 {name:"smart_edit_nano_banana2",label:"Nano Banana 2 Edit",group:"Edit",kind:"image",cost:54.2,quote:false,variant:"smart",blurb:"Simple API edit — image slot, prompt, size.",refs:{min:1,max:10,accept:IMG_ACCEPT,label:"Source images"},selects:[{key:"aspect",label:"Aspect",values:SMART_ASPECTS,def:"auto"},{key:"size",label:"Size",values:["1K","2K","4K"],def:"1K"}],defaults:{aspect:"auto",size:"1K"}},
@@ -233,6 +298,14 @@ let curTool = TOOLS.find(t=>t.name==="text2image_qwen_image_21_turbo") || TOOLS[
 let curGroup = "Text2Img";
 let pendingQuote = null; // {confirmation, credits, detail}
 let gallery = loadGallery();
+// Active site + per-site balances (last checked, persisted per site so
+// the pill shows the last known total on reload). The form itself is
+// shared across sites — only keys and balances are per-site.
+let curSite = "tensor";
+try{ const s = localStorage.getItem(LS_SITE); if(s==="tensorhub"||s==="tusi"||s==="tensor") curSite = s; }catch(e){}
+let balances = {};
+for(const s of SITE_ORDER){ try{ const raw = localStorage.getItem(LS_BAL_PREFIX+s); if(raw) balances[s] = JSON.parse(raw); }catch(e){} }
+let balanceChecking = false;
 
 /* ---- local image storage (IndexedDB) ----
    Finished outputs are fetched as blobs and stored locally, keyed by
@@ -692,6 +765,12 @@ function buildInputs(){
     }
     case "community": {
       if(!/^\d{10,}$/.test(form.checkpointId.trim())) throw new Error("Checkpoint ID must be the 64-bit model version ID (digits only).");
+      if(tool.name==="community_image_edit"){
+        if(refs.length>10) throw new Error("Community Checkpoint Edit takes at most 10 images — remove some references.");
+        const eopts={resolution:["1MP","2MP","4MP"].includes(form.resolution)?form.resolution:"1MP",steps:Math.min(60,Math.max(1,Math.round(form.steps)||25)),cfgScale:form.cfg,sampler:form.sampler,scheduler:form.scheduler,seed:seedValue()};
+        const eloras = cleanLoras(MAX_LORAS_IMAGE).map(l=>({...l,weight:Math.min(2,Math.max(-2,l.weight))})); if(eloras.length) eopts.loras = eloras;
+        return [S(prompt),S(form.checkpointId.trim()),A(refs.map((_,i)=>refObj(i))),O(eopts)];
+      }
       const opts={width:form.width,height:form.height,steps:form.steps,cfgScale:form.cfg,sampler:form.sampler,scheduler:form.scheduler,seed:seedValue(),modelSamplingShift:form.shift};
       if(form.negative.trim()) opts.negativePrompt = form.negative.trim();
       const loras = cleanLoras(MAX_LORAS_IMAGE); if(loras.length) opts.loras = loras;
@@ -739,7 +818,7 @@ function buildInputs(){
 }
 function refTag(ref){
   const idx = refs.indexOf(ref);
-  if(curTool.variant==="qwenEdit") return "<image"+(idx+1)+">";
+  if(curTool.variant==="qwenEdit" || curTool.name==="community_image_edit") return "<image"+(idx+1)+">";
   if(curTool.name==="reference2video_minimax_h3"){
     const kind = ref.type.startsWith("video/")?"Video":ref.type.startsWith("audio/")?"Audio":"Picture";
     const n = refs.slice(0,idx+1).filter(r=>(kind==="Video"&&r.type.startsWith("video/"))||(kind==="Audio"&&r.type.startsWith("audio/"))||(kind==="Picture"&&r.type.startsWith("image/"))).length;
@@ -747,15 +826,132 @@ function refTag(ref){
   }
   return "";
 }
-/* ---- TensorArt API (direct browser calls) ---- */
-function getKey(){ return ($("apiKey").value||"").trim() || localStorage.getItem(LS_KEY) || ""; }
-async function ta(path, body){
-  const key = getKey();
-  if(!key) throw new Error("Paste your TensorArt access key first (top right). Get one at tensor.art/settings/access-key — it stays in this browser only.");
-  const res = await fetch(API_BASE+"/"+path, {method:"POST", headers:{"Content-Type":"application/json","Echo-Access-Key":key}, body: JSON.stringify(clean(body))});
+/* ---- TensorArt API (direct browser calls, per-site key + base) ---- */
+function getKey(site){ const s = site||curSite; try{ return (localStorage.getItem(SITES[s].lsKey)||"").trim(); }catch(e){ return ""; } }
+function setKey(site, value){ try{ if(value) localStorage.setItem(SITES[site].lsKey, value); else localStorage.removeItem(SITES[site].lsKey); }catch(e){} }
+async function ta(path, body, site){
+  const s = site || curSite;
+  const key = getKey(s);
+  const err = keySiteError(key, s);
+  if(err) throw new Error(err);
+  if(!key) throw new Error("No "+SITES[s].label+" key saved — tap the site pill above and paste your "+SITES[s].label+" key ("+SITES[s].prefix+"…). It stays in this browser only.");
+  const res = await fetch(SITES[s].base+"/"+path, {method:"POST", headers:{"Content-Type":"application/json","Echo-Access-Key":key}, body: JSON.stringify(clean(body))});
   let data; try{ data = await res.json(); }catch(e){ throw new Error("TensorArt returned a non-JSON response (HTTP "+res.status+")."); }
   if(String(data.code)!=="0") throw new Error(data.message || ("TensorArt error "+(data.code||res.status)));
   return data.data;
+}
+
+/* ---- balance (POST account/balance, read-only, 0 credits) ---- */
+function renderPill(){
+  const b = balances[curSite];
+  $("pillSite").textContent = SITES[curSite].label;
+  $("pillCredits").textContent = (b && b.totalAvailableCredits != null) ? fmtCredits(b.totalAvailableCredits)+" credits" : "— credits";
+  $("pillRefresh").textContent = balanceChecking ? "…" : "↻";
+  $("pillRefresh").disabled = balanceChecking;
+  const base = SITES[curSite].base.replace("https://","");
+  const note = $("apiBaseNote"); if(note) note.textContent = base;
+  const full = $("apiBaseFull"); if(full) full.textContent = SITES[curSite].base;
+  const ks = $("keyState");
+  if(ks){
+    const hasKey = !!getKey(curSite);
+    const err = hasKey ? keySiteError(getKey(curSite), curSite) : null;
+    ks.innerHTML = hasKey
+      ? (err ? "<span class='err'>"+esc(err)+"</span>" : "<span class='ok'>"+esc(SITES[curSite].label)+" key saved in this browser ✓ — sent only to "+esc(base)+".</span>")
+      : "<span class='warn'>No "+esc(SITES[curSite].label)+" key saved yet — tap the pill above to add one.</span>";
+  }
+}
+function balanceBreakdownHtml(b, cardSite){
+  if(!b) return "Balance not checked yet.";
+  if(b.error && b.totalAvailableCredits == null) return "<span class='err'>"+esc(b.error)+"</span>";
+  let h = "<b>Balance</b> — total <b>"+esc(fmtCredits(b.totalAvailableCredits))+"</b> credits · daily "+esc(b.dailyCredits!=null?fmtCredits(b.dailyCredits):"—")+" (resets "+esc(formatResetWIB(b.dailyResetAt))+") · purchased "+esc(b.purchasedCredits!=null?fmtCredits(b.purchasedCredits):"—")+" · activity (spent first) "+esc(b.activityCredits!=null?fmtCredits(b.activityCredits):"—");
+  if(b.site && b.site!==cardSite) h += " · returned site: "+esc(b.site);
+  if(animaWarning(b)) h += "<br><span style='color:#fbbf24'>Anima draws purchased credits only — purchased balance is 0, so Anima generations will fail until credits are topped up.</span>";
+  if(b.error) h += "<br><span class='err'>Last check failed: "+esc(b.error)+" (showing the last known total)</span>";
+  h += "<br><span class='muted'>Checked "+esc(new Date(b.checkedAt).toLocaleString())+"</span>";
+  return h;
+}
+async function checkBalance(site, opts){
+  const s = site || curSite;
+  const silent = opts && opts.silent;
+  const key = getKey(s);
+  const err = keySiteError(key, s);
+  if(err){ if(!silent) setStatus(esc(err), "err"); return null; }
+  if(!key){ renderPill(); return null; } // no key: pill shows "— credits", no request
+  if(balanceChecking) return balances[s] || null;
+  balanceChecking = true; renderPill();
+  try{
+    const res = await fetch(SITES[s].base+"/account/balance", {method:"POST", headers:{"Content-Type":"application/json","Echo-Access-Key":key}, body: "{}"});
+    let data; try{ data = await res.json(); }catch(e){ throw new Error("Balance check returned a non-JSON response (HTTP "+res.status+")."); }
+    if(res.status === 402 || String(data.code) === "402") throw new Error("Not enough credits on "+SITES[s].label+" — top up before generating. (HTTP 402)");
+    if(res.status === 403 || String(data.code) === "403") throw new Error("This key doesn't work on "+SITES[s].label+" — check the site and the key. (HTTP 403)");
+    if(String(data.code) !== "0") throw new Error(data.message || ("Balance check failed ("+(data.code||res.status)+")"));
+    const d = data.data || {};
+    if(d.totalAvailableCredits == null) throw new Error("Balance check returned no totalAvailableCredits.");
+    const bal = {site: typeof d.site === "string" ? d.site : s, totalAvailableCredits: d.totalAvailableCredits, dailyCredits: d.dailyCredits ?? null, dailyResetAt: d.dailyResetAt ?? null, purchasedCredits: d.purchasedCredits ?? null, activityCredits: d.activityCredits ?? null, checkedAt: new Date().toISOString(), error: null};
+    balances[s] = bal;
+    try{ localStorage.setItem(LS_BAL_PREFIX+s, JSON.stringify(bal)); }catch(e){}
+    renderPill(); renderSiteCards();
+    if(!silent) setStatus(SITES[s].label+" balance: "+fmtCredits(bal.totalAvailableCredits)+" credits available.","ok");
+    return bal;
+  }catch(e){
+    // Keep the last known totals; record the failure alongside them.
+    const prev = balances[s] || {site: s, totalAvailableCredits: null, dailyCredits: null, dailyResetAt: null, purchasedCredits: null, activityCredits: null};
+    const bal = {...prev, checkedAt: new Date().toISOString(), error: e.message};
+    balances[s] = bal;
+    try{ localStorage.setItem(LS_BAL_PREFIX+s, JSON.stringify(bal)); }catch(e2){}
+    renderPill(); renderSiteCards();
+    if(!silent) setStatus("Balance check failed: "+esc(e.message), "err");
+    return null;
+  }finally{ balanceChecking = false; renderPill(); }
+}
+function setSite(s){
+  if(!SITES[s]) return;
+  curSite = s;
+  try{ localStorage.setItem(LS_SITE, s); }catch(e){}
+  renderPill(); renderSiteCards();
+  if(getKey(s)) void checkBalance(s);
+  else setStatus("Switched to "+SITES[s].label+" — no key saved for this site yet. Tap the pill to add one.","warn");
+}
+function renderSiteCards(){
+  const wrap = $("siteCards"); if(!wrap) return;
+  wrap.innerHTML = "";
+  for(const s of SITE_ORDER){
+    const b = balances[s] || null;
+    const card = el("div", "sitecard"+(s===curSite?" sel":""));
+    const head = el("div", "row");
+    head.appendChild(el("b", null, SITES[s].label + (s===curSite ? " · active" : "")));
+    head.appendChild(el("span", "note", SITES[s].base.replace("https://","")+" · "+SITES[s].prefix+"…"));
+    card.appendChild(head);
+    const input = el("input"); input.type = "password"; input.placeholder = SITES[s].label+" access key ("+SITES[s].prefix+"…)"; input.autocomplete = "off";
+    input.value = getKey(s);
+    input.addEventListener("input", ()=>{ const e2 = keySiteError(input.value, s); const m = card.querySelector(".keymsg"); if(m) m.innerHTML = e2 ? "<span class='err'>"+esc(e2)+"</span>" : ""; });
+    card.appendChild(input);
+    card.appendChild(el("div", "keymsg note"));
+    const row = el("div", "row");
+    const save = el("button", null, "Save key"); save.type = "button";
+    save.onclick = ()=>{
+      const v = input.value.trim();
+      const e2 = keySiteError(v, s);
+      const m = card.querySelector(".keymsg");
+      if(e2){ if(m) m.innerHTML = "<span class='err'>"+esc(e2)+"</span>"; return; }
+      if(!v){ if(m) m.innerHTML = "<span class='warn'>Paste a key first.</span>"; return; }
+      setKey(s, v); if(m) m.innerHTML = "<span class='ok'>Key saved in this browser only.</span>";
+      renderPill(); renderSiteCards();
+      if(s === curSite) void checkBalance(s);
+    };
+    const forget = el("button", "danger", "Forget"); forget.type = "button";
+    forget.onclick = ()=>{ setKey(s, ""); delete balances[s]; try{ localStorage.removeItem(LS_BAL_PREFIX+s); }catch(e){} renderPill(); renderSiteCards(); };
+    const pick = el("button", null, s===curSite ? "Active ✓" : "Use this site"); pick.type = "button"; pick.disabled = s===curSite;
+    pick.onclick = ()=>{ setSite(s); };
+    const balBtn = el("button", null, "Check balance"); balBtn.type = "button";
+    balBtn.onclick = ()=>{ void checkBalance(s); };
+    row.appendChild(save); row.appendChild(forget); row.appendChild(pick); row.appendChild(balBtn);
+    card.appendChild(row);
+    const bd = el("div", "note"); bd.style.marginTop = "8px";
+    bd.innerHTML = balanceBreakdownHtml(b, s);
+    card.appendChild(bd);
+    wrap.appendChild(card);
+  }
 }
 async function uploadRef(ref){
   if(ref.uploadedUrl) return ref.uploadedUrl;
@@ -847,11 +1043,14 @@ async function runJob(resolvedInputs, confirmation){
     if(!urls.length) urls = collectOutputUrls(task, []);
     urls = [...new Set(urls)].filter(u=>!u.includes("snapshot")&&!u.includes("thumbnail"));
     if(!urls.length) throw new Error("Task finished but no output URL was returned.");
-    const made = urls.map((u,i)=>({id: Date.now()+"-"+i, url:u, kind: curTool.kind, tool: curTool.name, label: curTool.label, prompt: form.prompt, negative: form.negative, taskId, credits: pendingQuote?pendingQuote.credits:curTool.cost, created: new Date().toISOString(), starred:false, width: form.width, height: form.height, local:false}));
+    const made = urls.map((u,i)=>({id: Date.now()+"-"+i, url:u, kind: curTool.kind, tool: curTool.name, label: curTool.label, prompt: form.prompt, negative: form.negative, taskId, site: curSite, credits: pendingQuote?pendingQuote.credits:curTool.cost, created: new Date().toISOString(), starred:false, width: form.width, height: form.height, local:false}));
     gallery.unshift(...made);
     let stored = 0;
     for(const item of made){ if(await storeLocally(item)) stored++; }
     saveGallery(); renderGallery();
+    // Generation finished: re-check this site's balance (0 credits) so
+    // the pill reflects what was spent. Best-effort — never fails the run.
+    void checkBalance(curSite, {silent:true});
     setStatus("Done — "+made.length+" output"+(made.length>1?"s":"")+" saved to the gallery"+(stored?(" ("+stored+" stored locally)"):"")+".","ok");
   }catch(e){ setStatus("Failed: "+esc(e.message),"err"); }
   finally{ $("genBtn").disabled = false; pendingQuote = null; }
@@ -894,7 +1093,7 @@ function renderSettings(){
     add("Checkpoint version ID (64-bit, digits only)", textInput("checkpointId","64-bit version ID, digits only"));
     add("Checkpoint name (for display only)", textInput("checkpointName",""));
   }
-  if(["presetWH","community"].includes(t.variant)){
+  if(t.variant==="presetWH" || (t.variant==="community" && t.name!=="community_image_edit")){
     const wh = el("div","grid2");
     wh.appendChild(field("Width", numInput("width",32,2048,32)));
     wh.appendChild(field("Height", numInput("height",32,2048,32)));
@@ -920,9 +1119,16 @@ function renderSettings(){
     if(t.options.shift==="moss") add("MOSS sampling shift (1–10)", numInput("shift",1,10,1));
     if(t.options.seed) add("Seed (empty = random)", textInput("seed",""));
   }
-  if(t.variant==="qwenEdit"){
+  if(t.variant==="qwenEdit" || t.name==="community_image_edit"){
     add("Resolution", selectInput("resolution", ["1MP","2MP","4MP"], "1MP"));
     add("Seed (empty = random)", textInput("seed",""));
+  }
+  if(t.name==="community_image_edit"){
+    const g = el("div","grid2");
+    g.appendChild(field("Sampler", selectInput("sampler", DIT, "euler")));
+    g.appendChild(field("Scheduler", selectInput("scheduler", SCHED, "simple")));
+    box.appendChild(g);
+    box.appendChild(el("div","note","FLUX.3-Image-Klein checkpoints lock sampler euler / scheduler simple — the quote rejects other values."));
   }
   if(t.variant==="community" && t.name==="community_img2img") add("Denoise strength (0.1–1.0)", numInput("denoise",0.1,1,0.05));
   if(t.variant==="extend"){
@@ -989,7 +1195,7 @@ function renderRefs(){
   const wrap = $("refWrap");
   if(!curTool.refs){ wrap.style.display="none"; return; }
   wrap.style.display="";
-  $("refHint").textContent = "— "+curTool.refs.label+": "+curTool.refs.min+"–"+curTool.refs.max+(curTool.variant==="qwenEdit"?" (use <image1>, <image2>… in the prompt)":"")+(curTool.name==="reference2video_minimax_h3"?" (use <Picture N>, <Video N>, <Audio N>)":"");
+  $("refHint").textContent = "— "+curTool.refs.label+": "+curTool.refs.min+"–"+curTool.refs.max+((curTool.variant==="qwenEdit"||curTool.name==="community_image_edit")?" (use <image1>, <image2>… in the prompt)":"")+(curTool.name==="reference2video_minimax_h3"?" (use <Picture N>, <Video N>, <Audio N>)":"");
   const list = $("refList"); list.innerHTML="";
   refs.forEach((r,i)=>{
     const d = el("div","ref");
@@ -1069,7 +1275,7 @@ function remix(item){
   $("prompt").value = form.prompt; $("negative").value = form.negative;
   saveForm(); renderSettings(); renderRefs();
   window.scrollTo({top:0, behavior:"smooth"});
-  setStatus("Remixed “"+item.label+"” — prompt loaded into the workspace. Edit it, then generate.","ok");
+  setStatus("Remixed “"+item.label+"” — prompt loaded into the workspace. Edit it, then generate."+(item.site && item.site!==curSite ? " Note: that generation ran on "+(SITES[item.site]?SITES[item.site].label:item.site)+"; re-quoting under "+SITES[curSite].label+" — credits and checkpoint availability may differ." : ""),"ok");
 }
 async function downloadItem(item){
   try{
@@ -1129,17 +1335,31 @@ async function openViewer(item){
 }
 function closeViewer(){ $("viewer").classList.remove("open"); $("vStage").innerHTML=""; }
 /* ---- wiring ---- */
-function initKey(){
-  const saved = localStorage.getItem(LS_KEY);
-  if(saved){ $("apiKey").value = saved; }
-  const upd = ()=>{ $("keyState").innerHTML = getKey() ? "<span class='ok'>Key saved in this browser ✓ — sent only to openapi.tensor.art.</span>" : "<span class='warn'>No key saved yet — paste your TensorArt access key above.</span>"; };
-  $("saveKey").onclick = ()=>{ const v=$("apiKey").value.trim(); if(!v){ alert("Paste your TensorArt access key first."); return; } localStorage.setItem(LS_KEY, v); upd(); setStatus("Key saved in this browser only.","ok"); };
-  $("clearKey").onclick = ()=>{ localStorage.removeItem(LS_KEY); $("apiKey").value=""; upd(); setStatus("Key forgotten.","note"); };
-  $("apiKey").addEventListener("input", upd);
-  upd();
+function initSites(){
+  // Migrate the old single-key storage once: adopt it under the site its
+  // prefix belongs to, then drop the legacy key.
+  try{
+    const legacy = (localStorage.getItem(LS_KEY)||"").trim();
+    if(legacy){
+      const s = siteOfKey(legacy);
+      if(s && !getKey(s)) setKey(s, legacy);
+      localStorage.removeItem(LS_KEY);
+    }
+  }catch(e){}
+  $("pillBody").onclick = ()=>{ renderSiteCards(); $("siteModal").classList.add("open"); };
+  $("pillRefresh").onclick = (e)=>{
+    e.stopPropagation();
+    if(getKey(curSite)) void checkBalance(curSite);
+    else { renderSiteCards(); $("siteModal").classList.add("open"); setStatus("No "+SITES[curSite].label+" key saved yet — paste one in the site settings.","warn"); }
+  };
+  $("siteDone").onclick = ()=>{ $("siteModal").classList.remove("open"); };
+  $("siteModal").addEventListener("click", (e)=>{ if(e.target === $("siteModal")) $("siteModal").classList.remove("open"); });
+  document.addEventListener("keydown", (e)=>{ if(e.key==="Escape") $("siteModal").classList.remove("open"); });
+  renderPill(); renderSiteCards();
+  if(getKey(curSite)) void checkBalance(curSite, {silent:true});
 }
 function init(){
-  initKey();
+  initSites();
   $("prompt").value = form.prompt; $("negative").value = form.negative;
   $("prompt").addEventListener("input", e=>{ form.prompt=e.target.value; saveForm(); });
   $("negative").addEventListener("input", e=>{ form.negative=e.target.value; saveForm(); });

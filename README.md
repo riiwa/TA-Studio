@@ -20,18 +20,29 @@ LoRAs, prompts and settings.
   quote-first, upload, create, poll, gallery) is plain readable
   JavaScript in one file.
 
-Both versions cover the same 35 tools with the same defaults, and both
+Both versions cover the same 36 tools with the same defaults, and both
 are plain: no presets, no seeded history, no bundled prompts.
 
 ## What it does
 
-- **35 TensorArt OpenAPI tools** — Text2Img, Img2Img, Edit, Video and
-  Utilities, including community checkpoints by version ID, Qwen-Image 2.1
-  (standard + Turbo, text-to-image and 1–10 image editing), Krea 2,
+- **36 TensorArt / TensorHub / Tusi OpenAPI tools** — Text2Img, Img2Img, Edit, Video and
+  Utilities, including community checkpoints by version ID, community
+  checkpoint image editing (1–10 images, Qwen-Image-2.1 / FLUX.3-Image-Klein),
+  Qwen-Image 2.1 (standard + Turbo, text-to-image and 1–10 image editing), Krea 2,
   MOSS-Image, Z-Image, Illustrious, Nano Banana 2, Wan 2.2 / 2.5 / 2.7,
   LTX 2.3, MiniMax-H3 (text / image / reference to video), background
   remover, upscaler, outpainting, live wallpaper, old-photo restore and
   watermark removal.
+- **Three sites, one catalog.** The header pill switches between
+  TensorArt, TensorHub and Tusi (key prefix decides the site and the
+  endpoint; a key only works on its own site). The pill shows the active
+  site and its credit balance, re-checked after every finished generation
+  and on demand via the pill's refresh icon. The fullstack app holds no
+  keys — generation goes through the agent bridge with the vault key and
+  routing is validated bridge-side. The static version keeps one key per
+  site in that browser's localStorage only, validates the prefix before
+  any request is sent, and checks the balance with a direct
+  `POST account/balance` call (read-only, 0 credits).
 - **Quote-first generation.** Quote-required tools are quoted and confirmed
   (exact credits) before anything runs. Preset tools run at their estimated
   cost. Nothing is spent without a confirmed quote.
@@ -135,9 +146,10 @@ and server-side storage. The API flow is identical:
 ## Project layout
 
 ```
-static/ta-studio.html   Static version — single self-contained file, all 35 tools
+static/ta-studio.html   Static version — single self-contained file, all 36 tools
 static/test-static.mjs   Node tests for the static version (script compiles,
-                         35 tools, PNG parser, IndexedDB wiring, no secrets);
+                         36 tools, PNG parser, IndexedDB wiring, site pill,
+                         balance helpers, no secrets);
                          run with `node static/test-static.mjs` (also
                          runnable in a GitHub Codespace). A GitHub Actions
                          workflow for it (`.github/workflows/test-static.yml`,
@@ -145,7 +157,7 @@ static/test-static.mjs   Node tests for the static version (script compiles,
                          used here — GitHub refuses workflow files from a
                          token without the `workflow` scope — so add that
                          file via the GitHub web UI if you want CI.
-client/src/        React app (App.tsx, tools.ts — the 35-tool catalog, viewer)
+client/src/        React app (App.tsx, tools.ts — the 36-tool catalog, viewer)
 client/src/assets/ TA logo SVG
 server/src/        actions.ts (all Studio actions; HISTORY array seeds imports), schema.ts, pngMetadata.ts
 drizzle/           SQLite migrations (jobs, outputs, recipes, kv)
@@ -159,15 +171,19 @@ icon.webp          Space icon (artist palette)
 - `@hatch/space-sdk` is provided by the Hatch runtime (`file:` dep in
   `package.json`); `lucide-react` is a plain npm dependency. No `bun.lock`
   is shipped — install in the space runtime.
-- The TensorArt API has no balance endpoint, so the Studio shows no live
-  credit balance; per-generation quote costs are shown before you spend.
+- The header pill shows the active site's credit balance from
+  `POST account/balance` (read-only, 0 credits): total available, daily
+  (+ reset time in WIB), purchased and activity credits (spent first).
+  Anima draws purchased credits only, so the Studio warns when the
+  purchased balance is 0. The balance re-checks automatically after each
+  finished generation.
 - API entitlement: non-Pro accounts allow max 3 LoRAs per generation;
   the Studio lets image generations pick up to 6 and surfaces the API
   entitlement error plainly instead of hard-capping.
 - Tool list and defaults follow
   [Tensor-Art/tensorart-skills](https://github.com/Tensor-Art/tensorart-skills)
-  (`tensorart-generate`, commit `d1922ef`, REQ-252, 2026-12-17) and the
-  live `tool/list` catalog (35 tools).
+  (`tensorart-generate`, commit `7f9c35c`, REQ-273, 2026-12-29) and the
+  live `tool/list` catalog (36 tools).
 
 ## License
 

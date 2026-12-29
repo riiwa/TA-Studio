@@ -1,10 +1,29 @@
-// TensorArt tool catalog — all 35 live OpenAPI tools (33 verified via
+// TensorArt tool catalog — all 36 live OpenAPI tools (33 verified via
 // tool/list 2026-12-16; +2 Qwen-Image 2.1 Turbo tools from
 // tensorart-skills commit d1922ef, REQ-252, 2026-12-17, verified live via
-// tool/list) with their real positional input shapes. Quote-required tools
+// tool/list; +1 community_image_edit from tensorart-skills commit
+// 7f9c35c, REQ-273, 2026-12-29 — tool/list re-verification still pending)
+// with their real positional input shapes. Quote-required tools
 // (community_*, image_edit_qwen_image_21[_turbo], MiniMax-H3 video) must be
 // quoted and confirmed before running; preset tools (now 7 open preset
 // image tools) run at their estimated cost.
+
+export type Site = "tensor" | "tensorhub" | "tusi";
+export const SITES: Record<Site, { label: string; short: string; base: string; prefix: string }> = {
+  tensor: { label: "TensorArt", short: "TA", base: "https://openapi.tensor.art/openworks/v1", prefix: "ak_tensor_" },
+  tensorhub: { label: "TensorHub", short: "TH", base: "https://api.tensorhub.art/openworks/v1", prefix: "ak_tensorhub_" },
+  tusi: { label: "Tusi", short: "Tusi", base: "https://openapi.tusiart.cn/openworks/v1", prefix: "ak_tusi_" },
+};
+export const SITE_ORDER: Site[] = ["tensor", "tensorhub", "tusi"];
+/** Longest-prefix-first, so ak_tensorhub_ never matches ak_tensor_. */
+export function siteOfKeyPrefix(key: string): Site | null {
+  const trimmed = key.trim();
+  const byLength = [...SITE_ORDER].sort((a, b) => SITES[b].prefix.length - SITES[a].prefix.length);
+  for (const site of byLength) {
+    if (trimmed.startsWith(SITES[site].prefix)) return site;
+  }
+  return null;
+}
 
 export type Group = "Text2Img" | "Img2Img" | "Edit" | "Video" | "Utilities";
 export type Variant =
@@ -183,6 +202,10 @@ export const TOOLS: ToolDef[] = [
     defaults: { width: 768, height: 1344, steps: 10, denoise: 0.65 } },
 
   // ---- Edit ----
+  { name: "community_image_edit", label: "Community Checkpoint Edit", group: "Edit", kind: "image", cost: 1.0, quote: true, variant: "community",
+    blurb: "Instruction editing with 1–10 ordered images and any published Qwen-Image-2.1 or FLUX.3-Image-Klein checkpoint by version ID. Resolution 1MP/2MP/4MP. FLUX.3-Image-Klein checkpoints lock sampler euler / scheduler simple — the quote rejects other values.",
+    refs: { min: 1, max: 10, accept: IMG_ACCEPT, label: "Reference images" },
+    defaults: { steps: 25, cfg: 1, sampler: "euler", scheduler: "simple", resolution: "1MP" } },
   { name: "image_edit_qwen_image_21", label: "Qwen-Image 2.1 Edit", group: "Edit", kind: "image", cost: 3.0, quote: true, variant: "qwenEdit",
     blurb: "Instruction editing with 1–10 reference images. Refer to them as <image1>, <image2>… Output keeps the first image's aspect ratio.",
     refs: { min: 1, max: 10, accept: IMG_ACCEPT, label: "Reference images" },
@@ -414,6 +437,24 @@ export function buildInputs(tool: ToolDef, form: FormState, refs: RefFile[]): In
       if (!/^\d{10,}$/.test(form.checkpointId.trim())) {
         throw new Error("Checkpoint ID must be the 64-bit model version ID (digits only).");
       }
+      if (tool.name === "community_image_edit") {
+        // IMAGE_EDIT: 1–10 ordered images, resolution budget instead of
+        // width/height, no denoising strength, no sampling shift, no
+        // negative prompt (Qwen-Image-2.1 / FLUX.3-Image-Klein Distilled
+        // reject it at CFG 1). FLUX.3-Image-Klein locks euler/simple —
+        // enforced by the quote, not silently rewritten here.
+        if (refs.length > 10) throw new Error("Community Checkpoint Edit takes at most 10 images — remove some references.");
+        const editOpts: Record<string, unknown> = {
+          resolution: ["1MP", "2MP", "4MP"].includes(form.resolution) ? form.resolution : "1MP",
+          steps: Math.min(60, Math.max(1, Math.round(form.steps) || 25)),
+          cfgScale: form.cfg,
+          sampler: form.sampler, scheduler: form.scheduler, seed: seedValue(form),
+        };
+        const editLoras = cleanLoras(form, MAX_LORAS_IMAGE)
+          .map((l) => ({ ...l, weight: Math.min(2, Math.max(-2, l.weight)) }));
+        if (editLoras.length) editOpts.loras = editLoras;
+        return [S(prompt), S(form.checkpointId.trim()), A(refs.map((_, i) => refObj(i))), O(editOpts)];
+      }
       const opts: Record<string, unknown> = {
         width: form.width, height: form.height, steps: form.steps, cfgScale: form.cfg,
         sampler: form.sampler, scheduler: form.scheduler, seed: seedValue(form),
@@ -504,7 +545,7 @@ export function buildInputs(tool: ToolDef, form: FormState, refs: RefFile[]): In
 
 export function refTag(tool: ToolDef, ref: RefFile, refs: RefFile[]): string {
   const idx = refs.indexOf(ref);
-  if (tool.variant === "qwenEdit") return `<image${idx + 1}>`;
+  if (tool.variant === "qwenEdit" || tool.name === "community_image_edit") return `<image${idx + 1}>`;
   if (tool.name === "reference2video_minimax_h3") {
     const kind = ref.contentType.startsWith("video/") ? "Video"
       : ref.contentType.startsWith("audio/") ? "Audio" : "Picture";

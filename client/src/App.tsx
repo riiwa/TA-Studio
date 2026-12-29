@@ -19,12 +19,12 @@ import {
 import taLogo from "./assets/ta-logo.svg";
 import { FullscreenImageViewer } from "./fullscreenViewer";
 import {
-TOOLS, GROUPS, DEFAULT_FORM,
+TOOLS, GROUPS, DEFAULT_FORM, SITES, SITE_ORDER,
 COMMUNITY_SAMPLERS, COMMUNITY_SCHEDULERS, QWEN_SAMPLERS, QWEN_SCHEDULERS,
 buildInputs, refTag, fmtCredits,
 MAX_LORAS_IMAGE, MAX_LORAS_VIDEO, h3EffectiveSteps, h3FixedStepsNote,
   h3StepsAdjustable, normalizeH3Form, H3_STEPS_DEFAULT, H3_STEPS_MIN, H3_STEPS_MAX,
-type FormState, type Group, type LoraRow, type RefFile, type ToolDef,
+type FormState, type Group, type LoraRow, type RefFile, type Site, type ToolDef,
 } from "./tools";
 
 const FIELDS = actionFields<typeof Actions>();
@@ -229,7 +229,7 @@ function parseOutputMeta(o: Output): OutputMeta {
   const png = (parsed.pngMetadata as PngMetadata | undefined) ?? null;
   const toolDef = TOOLS.find((t) => t.name === o.toolName);
   const negativeApplies = (!!toolDef
-    && (toolDef.variant === "community" || !!toolDef.options?.negative))
+    && ((toolDef.variant === "community" && toolDef.name !== "community_image_edit") || !!toolDef.options?.negative))
     || !!png?.negative;
   return {
     prompt: prompt || png?.prompt || "",
@@ -337,6 +337,7 @@ function outputFilterInfo(o: Output): OutputFilterInfo {
   if (toolDef?.variant === "smart" && f) size = `${f.aspect ?? ""} · ${f.size ?? ""}`.trim();
   else if (toolDef?.variant === "h3" && f) size = `${f.resolution ?? ""} · ${f.aspect ?? ""}`.trim();
   else if (toolDef?.variant === "videoSimple" && f?.ratio) size = String(f.ratio);
+  else if (toolDef?.name === "community_image_edit" && f) size = String(f.resolution ?? "");
   else if (width && height) size = `${width}×${height}`;
   return {
     model, mode, loras: [...loraNames], size,
@@ -366,8 +367,12 @@ function outputAspectRatio(o: Output): string | undefined {
   if (w && h) return `${w} / ${h}`;
   const f = meta.form;
   if (!f) return undefined;
-  const variant = TOOLS.find((t) => t.name === o.toolName)?.variant;
-  if ((variant === "community" || variant === "presetWH") && f.width && f.height)
+  const toolDef = TOOLS.find((t) => t.name === o.toolName);
+  const variant = toolDef?.variant;
+  // community_image_edit records no width/height — its size is the
+  // resolution budget, not a canvas the preview can trust.
+  if ((variant === "community" || variant === "presetWH")
+    && toolDef?.name !== "community_image_edit" && f.width && f.height)
     return `${f.width} / ${f.height}`;
   const ratioText = variant === "garment" ? f.garmentSize
     : variant === "videoSimple" || variant === "wallpaper" ? f.ratio
@@ -507,7 +512,7 @@ function metadataText(o: Output, folderName: string | null): string {
   const width = imp?.width ?? meta.png?.width ?? f?.width;
   const height = imp?.height ?? meta.png?.height ?? f?.height;
   if (width && height && toolDef?.variant !== "smart" && toolDef?.variant !== "h3"
-    && toolDef?.variant !== "videoSimple") {
+    && toolDef?.variant !== "videoSimple" && toolDef?.name !== "community_image_edit") {
     lines.push(`Size: ${width}×${height}`);
   }
   if (toolDef?.variant === "smart" && f) lines.push(`Aspect: ${f.aspect ?? ""} · Size: ${f.size ?? ""}`);
@@ -518,7 +523,7 @@ function metadataText(o: Output, folderName: string | null): string {
     const parts = (toolDef.selects ?? []).map((s) => `${s.label}: ${String(f[s.key] ?? "")}`);
     if (parts.length) lines.push(parts.join(" · "));
   }
-  if (toolDef?.variant === "qwenEdit" && f) lines.push(`Image size budget: ${f.resolution ?? ""}`);
+  if ((toolDef?.variant === "qwenEdit" || toolDef?.name === "community_image_edit") && f) lines.push(`Image size budget: ${f.resolution ?? ""}`);
   const sampler = imp?.sampler ?? meta.png?.sampler ?? f?.sampler;
   const scheduler = imp?.scheduler ?? meta.png?.scheduler ?? f?.scheduler;
   if (sampler && (imp || toolDef?.variant === "community" || toolDef?.variant === "qwenEdit" || toolDef?.options?.sampler)) {
@@ -588,6 +593,7 @@ async function copyText(text: string): Promise<boolean> {
 // ---- Last configuration (restored on reload, per tool/mode) ----
 type LastConfig = {
   v: 1;
+  site: Site;
   toolName: string;
   group: Group;
   form: FormState;
@@ -647,6 +653,7 @@ function parseLastConfig(json: string | null | undefined): LastConfig | null {
     formsByTool[toolDef.name] = form;
     return {
       v: 1,
+      site: raw.site === "tensorhub" || raw.site === "tusi" ? raw.site : "tensor",
       toolName: toolDef.name,
       group: toolDef.group,
       form,
@@ -658,21 +665,55 @@ function parseLastConfig(json: string | null | undefined): LastConfig | null {
   } catch { return null; }
 }
 
-function loadLocalLastConfig(): LastConfig | null {
-  try { return parseLastConfig(localStorage.getItem(LAST_CONFIG_KEY)); }
+// ---- Site-scoped last configuration ----
+// One saved configuration per site: switching sites restores that
+// site's last tool/form instead of overwriting it. The same JSON shape
+// is stored locally and in the server kv row, so it survives reloads
+// and devices. A pre-change value (a bare LastConfig, no configs map)
+// reads as that config's site entry.
+type SiteConfigs = {
+  v: 1;
+  current: Site;
+  savedAt: number;
+  configs: Partial<Record<Site, LastConfig>>;
+};
+function parseSiteConfigs(json: string | null | undefined): SiteConfigs | null {
+  if (!json) return null;
+  try {
+    const raw = JSON.parse(json) as Partial<SiteConfigs> & Partial<LastConfig>;
+    if (raw.configs && typeof raw.configs === "object") {
+      const configs: Partial<Record<Site, LastConfig>> = {};
+      for (const [k, v] of Object.entries(raw.configs)) {
+        if (k !== "tensor" && k !== "tensorhub" && k !== "tusi") continue;
+        const parsed = parseLastConfig(JSON.stringify(v));
+        if (parsed) configs[k as Site] = parsed;
+      }
+      if (!Object.keys(configs).length) return null;
+      const current = raw.current === "tensorhub" || raw.current === "tusi" || raw.current === "tensor"
+        ? raw.current
+        : (Object.keys(configs)[0] as Site);
+      return {
+        v: 1, current,
+        savedAt: typeof raw.savedAt === "number" ? raw.savedAt : 0,
+        configs,
+      };
+    }
+    const single = parseLastConfig(json);
+    if (!single) return null;
+    return { v: 1, current: single.site, savedAt: single.savedAt, configs: { [single.site]: single } };
+  } catch { return null; }
+}
+function loadLocalSiteConfigs(): SiteConfigs | null {
+  try { return parseSiteConfigs(localStorage.getItem(LAST_CONFIG_KEY)); }
   catch { return null; }
 }
-
 /** Config identity without savedAt, for change detection. */
-function configKey(c: Omit<LastConfig, "savedAt">): string {
-  const formsByTool: Record<string, FormState> = {};
-  for (const name of Object.keys(c.formsByTool).sort()) {
-    formsByTool[name] = c.formsByTool[name]!;
+function siteConfigsKey(m: SiteConfigs): string {
+  const configs: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(m.configs)) {
+    if (v) configs[k] = { ...v, savedAt: undefined };
   }
-  return JSON.stringify({
-    v: c.v, toolName: c.toolName, group: c.group, form: c.form,
-    formsByTool, showNegative: c.showNegative, showAdvanced: c.showAdvanced,
-  });
+  return JSON.stringify({ v: m.v, current: m.current, configs });
 }
 
 async function downloadOutput(o: Output) {
@@ -944,7 +985,10 @@ export function App() {
 
   // Restore the last configuration instantly from local storage; the
   // server copy (kv) is reconciled once getState lands, below.
-  const [initialConfig] = useState<LastConfig | null>(() => loadLocalLastConfig());
+  const [initialConfigs] = useState<SiteConfigs | null>(() => loadLocalSiteConfigs());
+  const initialConfig = initialConfigs?.configs[initialConfigs.current] ?? null;
+  const [site, setSite] = useState<Site>(initialConfigs?.current ?? "tensor");
+  const siteConfigsRef = useRef<Partial<Record<Site, LastConfig>>>(initialConfigs?.configs ?? {});
   const [group, setGroup] = useState<Group>(initialConfig?.group ?? "Text2Img");
   const [toolName, setToolName] = useState(initialConfig?.toolName ?? "community_text2image");
   const tool = TOOLS.find((t) => t.name === toolName) ?? TOOLS[0]!;
@@ -954,8 +998,8 @@ export function App() {
   const configDirtyRef = useRef(false);
   const configRestoredRef = useRef(false);
   const localSavedKeyRef = useRef<string | null>(
-    initialConfig ? configKey({ ...initialConfig, savedAt: undefined } as Omit<LastConfig, "savedAt">) : null);
-  const serverSavedKeyRef = useRef<string | null>(initialConfig ? null : "default");
+    initialConfigs ? siteConfigsKey(initialConfigs) : null);
+  const serverSavedKeyRef = useRef<string | null>(initialConfigs ? null : "default");
   const [copiedKey, setCopiedKey] = useState("");
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [refs, setRefs] = useState<RefFile[]>([]);
@@ -964,21 +1008,82 @@ export function App() {
   const [quoteJobs, setQuoteJobs] = useState<Job[] | null>(null);
   const [connMsg, setConnMsg] = useState("");
   const [pendingQuotes, setPendingQuotes] = useState<number[]>([]);
-  // Header pill: user-adjustable label (persisted server-side via
-  // setPillLabel) plus today's date, recomputed daily. No credit
-  // balance is shown or fetched — the TensorArt API has no balance
-  // endpoint; per-generation costs come from the quote flow.
-  const [pillModal, setPillModal] = useState(false);
-  const [pillDraft, setPillDraft] = useState("");
-  const [pillError, setPillError] = useState("");
-  const [today, setToday] = useState(() => new Date());
+  // Header pill: active site + credit balance. The pill body opens the
+  // site switcher; the refresh icon re-checks the active site's balance
+  // through the agent bridge (read-only, 0 credits). No key is entered
+  // here — generation goes through the bridge with the vault key, and
+  // routing is validated bridge-side. No date, no username on the pill.
+  const [siteModal, setSiteModal] = useState(false);
+  type Balance = State["balances"][string];
+  const balances = data?.balances ?? {};
+  const balance: Balance | null = balances[site] ?? null;
+  const [balanceChecking, setBalanceChecking] = useState(false);
+  const balanceCheckStartedAt = useRef(0);
+  const balanceRequestedSites = useRef<Set<Site>>(new Set());
+  async function requestBalance(s: Site) {
+    balanceCheckStartedAt.current = Date.now();
+    balanceRequestedSites.current.add(s);
+    setBalanceChecking(true);
+    // The agent saves via saveBalance; the state poll below picks it up.
+    // Give up waiting after 90s — the pill keeps the last known balance.
+    setTimeout(() => setBalanceChecking(false), 90000);
+    try { await api.checkBalance({ site: s }); }
+    catch (e) { setBalanceChecking(false); fail(e); }
+  }
+  // Stop the spinner once the checked balance for the active site lands.
   useEffect(() => {
-    const now = new Date();
-    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-    const t = setTimeout(() => setToday(new Date()), midnight.getTime() - now.getTime() + 1000);
-    return () => clearTimeout(t);
-  }, [today]);
-  const todayLabel = today.toLocaleDateString([], { month: "short", day: "numeric" });
+    if (!balanceChecking) return;
+    const b = balances[site];
+    if (b && Date.parse(b.checkedAt) >= balanceCheckStartedAt.current) {
+      setBalanceChecking(false);
+    }
+  }, [balances, site, balanceChecking]);
+  // First check for the active site once state is known (only when no
+  // balance has ever been recorded for it).
+  useEffect(() => {
+    if (!configHydrated || !data) return;
+    if (balances[site] || balanceRequestedSites.current.has(site)) return;
+    void requestBalance(site);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [configHydrated, data, site]);
+  const balanceText = balance?.error
+    ? "balance unavailable"
+    : balance?.totalAvailableCredits != null
+      ? `${fmtCredits(balance.totalAvailableCredits)} credits`
+      : "— credits";
+  const balanceResetWIB = (epoch: number | null | undefined): string => {
+    if (!epoch) return "—";
+    return new Date(epoch * 1000).toLocaleString("en-GB", {
+      timeZone: "Asia/Jakarta", day: "numeric", month: "short",
+      hour: "2-digit", minute: "2-digit",
+    }) + " WIB";
+  };
+  function switchSite(next: Site) {
+    if (next === site) { setSiteModal(false); return; }
+    configDirtyRef.current = true;
+    // Save the outgoing site's configuration before leaving it.
+    siteConfigsRef.current = {
+      ...siteConfigsRef.current,
+      [site]: {
+        v: 1, site, toolName, group, form,
+        formsByTool: formsByToolRef.current,
+        showNegative, showAdvanced, savedAt: Date.now(),
+      },
+    };
+    const saved = siteConfigsRef.current[next];
+    setSite(next);
+    setSiteModal(false);
+    if (saved) {
+      formsByToolRef.current = saved.formsByTool;
+      setToolName(saved.toolName);
+      setGroup(saved.group);
+      setForm(saved.form);
+      setShowNegative(saved.showNegative);
+      setShowAdvanced(saved.showAdvanced);
+    }
+    setNotice(`Switched to ${SITES[next].label} — re-checking its balance. Generation and quotes now run on ${SITES[next].label}.`);
+    void requestBalance(next);
+  }
   const [showNegative, setShowNegative] = useState(initialConfig?.showNegative ?? true);
   const [showAdvanced, setShowAdvanced] = useState(initialConfig?.showAdvanced ?? false);
   // Model picker is collapsed by default: only the selected model shows.
@@ -1402,11 +1507,31 @@ export function App() {
   const logoLoading = logo?.status === "loading";
   const quoting = pendingQuotes.length > 0;
   useEffect(() => {
-    if (!active.length && !logoLoading && !quoting) return;
+    if (!active.length && !logoLoading && !quoting && !balanceChecking) return;
     const t = setInterval(() => { void state.refetch(); }, 2500);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active.length > 0, logoLoading, quoting]);
+  }, [active.length > 0, logoLoading, quoting, balanceChecking]);
+
+  // Balance auto-refresh: when a job reaches done, re-check the active
+  // site's balance (0 credits) so the pill reflects what was spent.
+  // Jobs already done when the page loads are marked seen, not re-checked.
+  const doneJobsRef = useRef<Set<number>>(new Set());
+  const doneInitRef = useRef(false);
+  useEffect(() => {
+    if (!data) return;
+    const done = data.jobs.filter((j) => j.status === "done");
+    if (!doneInitRef.current) {
+      doneInitRef.current = true;
+      for (const j of done) doneJobsRef.current.add(j.id);
+      return;
+    }
+    const newly = done.filter((j) => !doneJobsRef.current.has(j.id));
+    if (!newly.length) return;
+    for (const j of newly) doneJobsRef.current.add(j.id);
+    void requestBalance(site);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
 
   // Reconcile the server-saved last configuration once: if it is newer
   // than the local copy (e.g. set on another device) and the user has not
@@ -1416,28 +1541,33 @@ export function App() {
     if (configRestoredRef.current) return;
     if (!data && !state.isError) return;
     configRestoredRef.current = true;
-    const server = parseLastConfig(data?.lastConfig?.configJson);
-    if (server && !configDirtyRef.current
-      && server.savedAt > (initialConfig?.savedAt ?? 0)) {
-      formsByToolRef.current = server.formsByTool;
-      setToolName(server.toolName);
-      setGroup(server.group);
-      setForm(server.form);
-      setShowNegative(server.showNegative);
-      setShowAdvanced(server.showAdvanced);
-      const key = configKey(server);
+    const server = parseSiteConfigs(data?.lastConfig?.configJson);
+    const serverCurrent = server?.configs[server.current] ?? null;
+    if (server && serverCurrent && !configDirtyRef.current
+      && server.savedAt > (initialConfigs?.savedAt ?? 0)) {
+      siteConfigsRef.current = server.configs;
+      setSite(server.current);
+      formsByToolRef.current = serverCurrent.formsByTool;
+      setToolName(serverCurrent.toolName);
+      setGroup(serverCurrent.group);
+      setForm(serverCurrent.form);
+      setShowNegative(serverCurrent.showNegative);
+      setShowAdvanced(serverCurrent.showAdvanced);
+      const key = siteConfigsKey(server);
       localSavedKeyRef.current = key;
       serverSavedKeyRef.current = key;
       try { localStorage.setItem(LAST_CONFIG_KEY, JSON.stringify(server)); } catch { /* ignore */ }
-    } else if (server && !initialConfig && !configDirtyRef.current) {
+    } else if (server && serverCurrent && !initialConfigs && !configDirtyRef.current) {
       // No local copy but the server has one with an old/zero timestamp.
-      formsByToolRef.current = server.formsByTool;
-      setToolName(server.toolName);
-      setGroup(server.group);
-      setForm(server.form);
-      setShowNegative(server.showNegative);
-      setShowAdvanced(server.showAdvanced);
-      const key = configKey(server);
+      siteConfigsRef.current = server.configs;
+      setSite(server.current);
+      formsByToolRef.current = serverCurrent.formsByTool;
+      setToolName(serverCurrent.toolName);
+      setGroup(serverCurrent.group);
+      setForm(serverCurrent.form);
+      setShowNegative(serverCurrent.showNegative);
+      setShowAdvanced(serverCurrent.showAdvanced);
+      const key = siteConfigsKey(server);
       localSavedKeyRef.current = key;
       serverSavedKeyRef.current = key;
       try { localStorage.setItem(LAST_CONFIG_KEY, JSON.stringify(server)); } catch { /* ignore */ }
@@ -1448,30 +1578,34 @@ export function App() {
 
   // Persist every configuration change: local storage immediately (instant
   // restore on reload), server debounced (survives across devices).
+  // Stored as a per-site map, so each site keeps its own last config.
   useEffect(() => {
     formsByToolRef.current = { ...formsByToolRef.current, [toolName]: form };
-    const config: Omit<LastConfig, "savedAt"> = {
-      v: 1, toolName, group, form,
+    const config: LastConfig = {
+      v: 1, site, toolName, group, form,
       formsByTool: formsByToolRef.current,
-      showNegative, showAdvanced,
+      showNegative, showAdvanced, savedAt: Date.now(),
     };
-    const key = configKey(config);
+    siteConfigsRef.current = { ...siteConfigsRef.current, [site]: config };
+    const map: SiteConfigs = {
+      v: 1, current: site, savedAt: config.savedAt, configs: siteConfigsRef.current,
+    };
+    const key = siteConfigsKey(map);
     if (key !== localSavedKeyRef.current) {
       localSavedKeyRef.current = key;
       try {
-        localStorage.setItem(LAST_CONFIG_KEY,
-          JSON.stringify({ ...config, savedAt: Date.now() }));
+        localStorage.setItem(LAST_CONFIG_KEY, JSON.stringify(map));
       } catch { /* storage unavailable; server copy still saves */ }
     }
     if (!configHydrated || key === serverSavedKeyRef.current) return;
     const timer = setTimeout(() => {
-      const configJson = JSON.stringify({ ...config, savedAt: Date.now() });
+      const configJson = JSON.stringify(map);
       void api.saveLastConfig({ configJson })
         .then(() => { serverSavedKeyRef.current = key; })
         .catch(() => { /* local copy kept; next change retries */ });
     }, 600);
     return () => clearTimeout(timer);
-  }, [form, toolName, group, showNegative, showAdvanced, configHydrated]);
+  }, [form, toolName, group, showNegative, showAdvanced, configHydrated, site]);
 
   // Any route that lands on a custom size (Remix, recipe, PNG metadata,
   // a tool default like 768×1344) records it as the last custom ratio,
@@ -1544,18 +1678,6 @@ export function App() {
     "Loading that TensorArt image as your logo — it appears in the header when it lands."));
   const recipeMut = useMutation(mut((a: { name: string; toolName: string; formJson: string }) => api.saveRecipe(a), "Recipe saved."));
   const delRecipeMut = useMutation(mut((a: { id: number }) => api.deleteRecipe(a), "Recipe deleted."));
-  const pillMut = useMutation({
-    mutationFn: (label: string) => api.setPillLabel({ label }),
-    onSuccess: () => { setPillModal(false); setPillError(""); invalidate(); },
-    onError: (e: unknown) => setPillError(e instanceof Error ? e.message : String(e)),
-  });
-  const pillLabel = data?.pillLabel ?? "xxxx";
-  const openPillModal = () => { setPillDraft(pillLabel); setPillError(""); setPillModal(true); };
-  const savePillLabel = () => {
-    const label = pillDraft.trim();
-    if (!label) { setPillError("Type a label first — it can't be empty."); return; }
-    pillMut.mutate(label);
-  };
   // Shown beside the Import button in the gallery (the general notice
   // lives in the workspace bar, out of sight on the mobile gallery tab).
   const [importNotice, setImportNotice] = useState("");
@@ -1924,7 +2046,7 @@ export function App() {
         // Only the positional inputsJson is normalized for the API.
         prompt: form.prompt,
         formJson: JSON.stringify({
-          toolName: tool.name, form,
+          toolName: tool.name, form, site,
           originalPrompt: form.prompt, originalNegative: form.negative,
         }),
         inputsJsonList: Array.from({ length: copies }, () => inputsJson),
@@ -2020,6 +2142,14 @@ export function App() {
     }
     configDirtyRef.current = true;
     const meta = parseOutputMeta(o);
+    // Site of the original generation, if recorded: remixing under a
+    // different site re-quotes there, with that site's credits and
+    // checkpoint availability — warn instead of silently switching.
+    let originalSite: string | null = null;
+    try {
+      const parsed = JSON.parse(o.formJson) as { site?: unknown };
+      if (typeof parsed.site === "string" && parsed.site) originalSite = parsed.site;
+    } catch { /* no recorded site */ }
     // The previous generation's seed becomes the Workspace seed option:
     // fixed with that exact number, shown as "Use fixed seed '<number>'",
     // until the user clears it back to random. No recorded seed (the
@@ -2051,7 +2181,10 @@ export function App() {
         ? `That generation used fixed seed '${seed}', but ${t.label} has no seed input on the API.`
         : `Use fixed seed '${seed}' — the same seed as that generation. Tap Random seed in Settings to clear it.`
       : "Seed is empty (random) — that generation had no fixed seed recorded.";
-    setNotice(`Remix loaded: ${o.toolLabel} settings restored. ${seedNote} Reference images are not restored — re-add them if needed.`);
+    const siteNote = originalSite && originalSite !== site
+      ? ` That generation ran on ${SITES[originalSite as Site]?.label ?? originalSite}; re-quoting under ${SITES[site].label} — credits and checkpoint availability may differ.`
+      : "";
+    setNotice(`Remix loaded: ${o.toolLabel} settings restored. ${seedNote} Reference images are not restored — re-add them if needed.${siteNote}`);
   }
 
   function applyRecipe(formJson: string, toolNameSaved: string) {
@@ -2405,7 +2538,7 @@ export function App() {
     </button>
   );
   const groupTools = TOOLS.filter((t) => t.group === group);
-  const showNegativeField = tool.variant === "community" || !!tool.options?.negative;
+  const showNegativeField = (tool.variant === "community" && tool.name !== "community_image_edit") || !!tool.options?.negative;
   const negativeNote = tool.name.startsWith("text2image_qwen_image_21")
     ? "Negative prompts do not affect Qwen-Image 2.1 at CFG 1, so this preset has none."
     : tool.variant === "qwenEdit"
@@ -2427,6 +2560,9 @@ export function App() {
       )}
       {tool.variant === "qwenEdit" && (
         <p className="text-xs text-[var(--dim)]">1–10 ordered images (PNG/JPEG/WebP). Refer to them in the prompt as &lt;image1&gt;, &lt;image2&gt;… — tap a tag under an image to insert it. Output keeps Image 1&apos;s aspect ratio, snapped to a 32px grid; the quote confirms the exact canvas size.</p>
+      )}
+      {tool.name === "community_image_edit" && (
+        <p className="text-xs text-[var(--dim)]">1–10 ordered images (PNG/JPEG/WebP). Refer to them in the prompt as &lt;image1&gt;, &lt;image2&gt;… — tap a tag under an image to insert it. Qwen-Image-2.1 and FLUX.3-Image-Klein checkpoints only; FLUX.3 locks sampler euler / scheduler simple. Output keeps Image 1&apos;s aspect ratio at the chosen resolution budget; the quote confirms the exact canvas size.</p>
       )}
       {tool.name === "image2video_minimax_h3" && (
         <p className="text-xs text-[var(--dim)]">First image = first frame. Add a second for the last frame.</p>
@@ -2799,12 +2935,21 @@ export function App() {
           <p className="whitespace-nowrap font-semibold leading-tight">TA Studio</p>
           <p className="hidden text-xs text-[var(--dim)] sm:block">Image & video generation · {TOOLS.length} API tools</p>
         </div>
-        <button type="button" title="Tap to edit this label — saved in the Studio. The date updates daily."
-          aria-label={`Edit header label, currently ${pillLabel}, ${todayLabel}`}
-          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-blue-600 px-3 py-1.5 text-sm font-semibold text-white"
-          onClick={openPillModal}>
-          <TaBolt size={14} /> {pillLabel} <span className="text-xs font-normal opacity-80">· {todayLabel}</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-0.5 rounded-full bg-blue-600 text-white">
+          <button type="button" title="Tap to change site — TensorArt, TensorHub or Tusi"
+            aria-label={`Site: ${SITES[site].label}, ${balanceText}. Tap to change site.`}
+            className="flex items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-semibold"
+            onClick={() => setSiteModal(true)}>
+            <TaBolt size={14} /> {SITES[site].label} <span className="text-xs font-normal opacity-80">· {balanceText}</span>
+          </button>
+          <button type="button" title="Re-check balance"
+            aria-label={`Re-check ${SITES[site].label} balance`}
+            disabled={balanceChecking}
+            className="rounded-full p-1.5 hover:bg-white/20 disabled:opacity-50"
+            onClick={(e) => { e.stopPropagation(); void requestBalance(site); }}>
+            {balanceChecking ? <TaSpinner size={13} className="animate-spin" /> : <TaSync size={13} />}
+          </button>
+        </div>
       </header>
   );
 
@@ -2940,8 +3085,26 @@ export function App() {
             <SliderRow label="Denoising Strength" hint="0.1 keeps the source almost unchanged, 1.0 redraws it fully. 0.65 is the reference default."
               value={form.denoise} min={0.1} max={1} step={0.01} onChange={(v) => patch({ denoise: v })} />
           )}
-          {sizeRows}
-          {samplerRows(COMMUNITY_SAMPLERS, COMMUNITY_SCHEDULERS)}
+          {tool.name === "community_image_edit" ? (
+            <div>
+              <Label hint="Pixel budget. Output keeps the first reference image's aspect ratio, snapped to a 32px grid.">
+                Image size budget
+              </Label>
+              <div className="mt-2 grid grid-cols-3 gap-2">
+                {[{ v: "1MP", d: "~1024×1024" }, { v: "2MP", d: "~1448×1448" }, { v: "4MP", d: "~2048×2048" }].map((o) => (
+                  <button key={o.v} type="button" aria-pressed={form.resolution === o.v}
+                    className={`rounded-xl px-2 py-2 text-sm ${form.resolution === o.v ? "bg-sky-500 text-white" : "bg-[var(--surface3)]"}`}
+                    onClick={() => patch({ resolution: o.v })}>
+                    {o.v}<span className="block text-xs opacity-80">{o.d}</span>
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1 text-xs text-[var(--dim)]">FLUX.3-Image-Klein checkpoints lock sampler euler / scheduler simple — the quote rejects other values.</p>
+            </div>
+          ) : sizeRows}
+          {tool.name === "community_image_edit"
+            ? samplerRows(QWEN_SAMPLERS, COMMUNITY_SCHEDULERS)
+            : samplerRows(COMMUNITY_SAMPLERS, COMMUNITY_SCHEDULERS)}
           <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
             <SliderRow label="Sampling Steps" hint="More steps = more detail, slower, pricier. 8–10 for Krea 2 turbo-style checkpoints."
               value={form.steps} min={1} max={60} step={1} onChange={(v) => patch({ steps: v })} />
@@ -2949,18 +3112,22 @@ export function App() {
               value={form.cfg} min={1} max={30} step={0.5} onChange={(v) => patch({ cfg: v })} />
           </div>
           {seedRow}
-          <button type="button" className="text-sm font-medium" aria-expanded={showAdvanced}
-            onClick={() => setShowAdvanced(!showAdvanced)}>
-            Advanced Settings {showAdvanced ? "▾" : "▸"}
-          </button>
-          {showAdvanced && (
-            <div className="space-y-3">
-              <SliderRow label="Sampling shift" hint="Model sampling shift for KREA_2 (0–3, default 1.15) / Anima (1–10)."
-                value={form.shift} min={0} max={3} step={0.05} onChange={(v) => patch({ shift: v })} />
-              <p className="text-xs text-[var(--dim)]">
-                Clip Skip, ENSD, Upscale, ADetailer and Layer Diffusion are website-only — the API exposes no inputs for them. Upscale has its own tool under Utilities.
-              </p>
-            </div>
+          {tool.name !== "community_image_edit" && (
+            <>
+              <button type="button" className="text-sm font-medium" aria-expanded={showAdvanced}
+                onClick={() => setShowAdvanced(!showAdvanced)}>
+                Advanced Settings {showAdvanced ? "▾" : "▸"}
+              </button>
+              {showAdvanced && (
+                <div className="space-y-3">
+                  <SliderRow label="Sampling shift" hint="Model sampling shift for KREA_2 (0–3, default 1.15) / Anima (1–10)."
+                    value={form.shift} min={0} max={3} step={0.05} onChange={(v) => patch({ shift: v })} />
+                  <p className="text-xs text-[var(--dim)]">
+                    Clip Skip, ENSD, Upscale, ADetailer and Layer Diffusion are website-only — the API exposes no inputs for them. Upscale has its own tool under Utilities.
+                  </p>
+                </div>
+              )}
+            </>
           )}
         </Section>
       )}
@@ -4320,33 +4487,65 @@ export function App() {
           onClose={() => setDatePickerOpen(false)}
           onConfirm={(r) => { setDateRange(r); setDatePickerOpen(false); }} />
       )}
-      {pillModal && modal("Header label", (
-        <div className="space-y-3">
+      {siteModal && modal(`Site & credits — ${SITES[site].label}`, (
+        <div className="space-y-4">
           <p className="text-sm text-[var(--dim)]">
-            This label sits in the blue pill in the header, next to today's
-            date ({todayLabel}) — the date updates daily on its own. Your
-            label is saved in the Studio, so it survives reloads.
+            Generation and quotes run on the selected site, through the agent bridge with the saved vault key — no key is entered here. A key only works on its own site; routing is validated bridge-side before anything is sent. Switching sites restores that site&apos;s last setup and re-checks its balance.
           </p>
-          <div>
-            <label htmlFor="pill-label-input" className="mb-1 block text-sm font-medium">Label</label>
-            <input id="pill-label-input" {...FIELDS.setPillLabel.label} type="text"
-              aria-label="Header label" autoFocus value={pillDraft}
-              onChange={(e) => { setPillDraft(e.target.value); setPillError(""); }}
-              onKeyDown={(e) => { if (e.key === "Enter") savePillLabel(); }} />
-            {pillError && <p role="alert" className="mt-1 text-sm text-[var(--danger)]">{pillError}</p>}
+          <div className="space-y-2">
+            {SITE_ORDER.map((s) => {
+              const b = balances[s] ?? null;
+              return (
+                <button key={s} type="button" aria-pressed={site === s}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left ${site === s ? "border-sky-500 bg-sky-500/10" : "border-[var(--border)]"}`}
+                  onClick={() => switchSite(s)}>
+                  <span>
+                    <span className="block text-sm font-semibold">{SITES[s].label}</span>
+                    <span className="block text-xs text-[var(--dim)]">{SITES[s].base.replace("https://", "")} · {SITES[s].prefix}…</span>
+                  </span>
+                  <span className="shrink-0 text-sm">
+                    {b?.error ? "balance unavailable"
+                      : b?.totalAvailableCredits != null ? `${fmtCredits(b.totalAvailableCredits)} credits`
+                      : "not checked yet"}
+                  </span>
+                </button>
+              );
+            })}
           </div>
+          {balance && (
+            <div className="space-y-1 rounded-xl bg-[var(--surface)] p-3 text-sm">
+              <p className="font-semibold">{SITES[site].label} balance{balance.error ? " — check failed" : ""}</p>
+              {balance.error ? (
+                <p role="alert" className="text-[var(--danger)]">{balance.error}</p>
+              ) : (
+                <>
+                  <p>Total available: <b>{balance.totalAvailableCredits != null ? fmtCredits(balance.totalAvailableCredits) : "—"}</b> credits</p>
+                  <p>Daily: {balance.dailyCredits != null ? fmtCredits(balance.dailyCredits) : "—"} · resets {balanceResetWIB(balance.dailyResetAt)}</p>
+                  <p>Purchased: {balance.purchasedCredits != null ? fmtCredits(balance.purchasedCredits) : "—"}</p>
+                  <p>Activity (spent first): {balance.activityCredits != null ? fmtCredits(balance.activityCredits) : "—"}</p>
+                  {balance.purchasedCredits === 0 && (
+                    <p className="text-amber-300">Anima draws purchased credits only — purchased balance is 0, so Anima generations will fail until credits are topped up.</p>
+                  )}
+                </>
+              )}
+              <p className="text-xs text-[var(--dim)]">
+                Checked {balance.checkedAt ? new Date(balance.checkedAt).toLocaleString() : "—"}
+                {balance.site !== site ? ` · returned site: ${balance.site}` : ""}
+              </p>
+            </div>
+          )}
           <div className="flex gap-2">
             <button type="button" className="flex-1 rounded-xl border border-[var(--border)] py-3"
-              onClick={() => setPillModal(false)}>Cancel</button>
-            <button type="button" disabled={pillMut.isPending}
+              onClick={() => setSiteModal(false)}>Close</button>
+            <button type="button" disabled={balanceChecking}
               className="generate-btn flex flex-1 items-center justify-center gap-2 rounded-xl py-3"
-              onClick={savePillLabel}>
-              {pillMut.isPending ? <TaSpinner size={16} className="animate-spin" /> : null}
-              Save label
+              onClick={() => void requestBalance(site)}>
+              {balanceChecking ? <TaSpinner size={16} className="animate-spin" /> : <TaSync size={16} />}
+              Re-check balance
             </button>
           </div>
         </div>
-      ), () => setPillModal(false))}
+      ), () => setSiteModal(false))}
 
       {logoModal && modal("Logo", (
         <div className="space-y-4">
