@@ -663,7 +663,16 @@ function parseLastConfig(json: string | null | undefined): LastConfig | null {
     const formsByTool: Record<string, FormState> = {};
     if (raw.formsByTool && typeof raw.formsByTool === "object") {
       for (const [name, form] of Object.entries(raw.formsByTool)) {
-        if (TOOLS.some((t) => t.name === name)) formsByTool[name] = sanitizeForm(form);
+        if (!TOOLS.some((t) => t.name === name)) continue;
+        const clean = sanitizeForm(form);
+        // Saved community img2img/edit/inpaint configs migrate aspect to
+        // "auto": a stored "16:9" (the old default) would override the
+        // tool's own size and the source aspect — these tools follow the
+        // source image, same as fresh selections in selectTool.
+        if (["community_img2img", "community_image_edit", "community_inpaint"].includes(name)) {
+          clean.aspect = "auto";
+        }
+        formsByTool[name] = clean;
       }
     }
     for (const t of TOOLS) {
@@ -2014,10 +2023,18 @@ export function App() {
       }
       // A mode with no saved configuration starts from its defaults:
       // the prompt carries over, but the seed defaults to empty (random)
-      // instead of inheriting another mode's fixed seed.
+      // instead of inheriting another mode's fixed seed — and H3 video
+      // starts with its own empty checkpoint instead of inheriting the
+      // image checkpoint the previous mode was using.
       setForm((f) => {
         const next = { ...f, ...p, seed: "" };
-        return t.variant === "h3" ? normalizeH3Form(next) : next;
+        if (t.variant === "h3") {
+          next.checkpointId = "";
+          next.checkpointName = "";
+          next.checkpointModelFileId = "";
+          return normalizeH3Form(next);
+        }
+        return next;
       });
     }
     if (t.refs) setRefs((r) => r.slice(0, t.refs!.max));
@@ -3737,7 +3754,7 @@ export function App() {
       <Section title="Recent tasks" right={(
         <button type="button" className="text-sm font-medium text-[var(--accent2)]"
           onClick={() => void (async () => {
-            try { await api.listTasks({ limit: 20 }); invalidate(); }
+            try { await api.listTasks({ site, limit: 20 }); invalidate(); }
             catch (e) { fail(e); }
           })}>
           Refresh
@@ -3750,6 +3767,12 @@ export function App() {
             {data.cancelTaskResult.creditsRefunded ? " · credits refunded" : ""}
             {" · "}{fmtDate(data.cancelTaskResult.updatedAt)}
           </p>
+        )}
+        {data?.cancelTaskResult?.error && (
+          <p role="status" className="text-sm text-red-300">Last cancel failed: {data.cancelTaskResult.error}</p>
+        )}
+        {data?.listTasksResult?.error && (
+          <p className="text-sm text-red-300">{data.listTasksResult.error}</p>
         )}
         {data?.listTasksResult ? (
           data.listTasksResult.tasks.length === 0 ? (

@@ -59,6 +59,7 @@ interface SearchResult {
   nextCursor: string;
   hasMore: boolean;
   totalCount: string;
+  error?: string | null;
   updatedAt?: string;
 }
 
@@ -156,8 +157,12 @@ export function ModelsTab({
       if (state.searchModelsResult) {
         const resultKey = `${state.searchModelsResult.updatedAt}-${state.searchModelsResult.totalCount}`;
         if (resultKey !== lastSearchResultKey.current) {
-          setSearchResult(state.searchModelsResult);
           lastSearchResultKey.current = resultKey;
+          if (state.searchModelsResult.error) {
+            setError(state.searchModelsResult.error);
+          } else {
+            setSearchResult(state.searchModelsResult);
+          }
           setLoading(false);
         }
       }
@@ -173,8 +178,12 @@ export function ModelsTab({
       if (state.modelDetailResult) {
         const resultKey = `${state.modelDetailResult.updatedAt}`;
         if (resultKey !== lastDetailResultKey.current) {
-          setModelDetail(state.modelDetailResult.model as ModelDetail);
           lastDetailResultKey.current = resultKey;
+          if (state.modelDetailResult.error) {
+            setDetailError(state.modelDetailResult.error);
+          } else if (state.modelDetailResult.model) {
+            setModelDetail(state.modelDetailResult.model as ModelDetail);
+          }
           setDetailLoading(false);
         }
       }
@@ -214,6 +223,7 @@ export function ModelsTab({
       try {
         const filters = searchFiltersForTypes(selectedTypes);
         await api.searchModels({
+          site,
           query: debouncedQuery || undefined,
           modelTypes: filters.modelTypes,
           baseModels: filters.baseModels,
@@ -228,7 +238,7 @@ export function ModelsTab({
     };
 
     void performSearch();
-  }, [debouncedQuery, selectedTypes, sort]);
+  }, [debouncedQuery, selectedTypes, sort, site]);
 
   // Load model detail when a card is clicked
   const loadModelDetail = useCallback(async (modelId: string, projectId: string) => {
@@ -237,13 +247,13 @@ export function ModelsTab({
     setDetailError(null);
     setModelDetail(null);
     try {
-      await api.getModelDetail({ modelId: projectId ? undefined : modelId, projectId: projectId || undefined });
+      await api.getModelDetail({ site, modelId: projectId ? undefined : modelId, projectId: projectId || undefined });
       // Results will arrive via polling
     } catch (err) {
       setDetailError(err instanceof Error ? err.message : "Failed to load model detail");
       setDetailLoading(false);
     }
-  }, []);
+  }, [site]);
 
   // Check if a model is eligible for the active mode. Eligibility is
   // mode-aware: checkpoints go to community modes and H3 video (H3

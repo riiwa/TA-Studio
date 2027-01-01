@@ -275,6 +275,180 @@ const CIVITAI_LINK_ERROR =
 
 const HELPER = "python3 ~/workspace/custom-connectors/custom.tensorart/bin/tensorart.py";
 
+// The vault helper takes --site tensorart|tensorhub|tusi, while the
+// Studio's Site enum uses "tensor" for TensorArt. Map before building
+// any helper command; an unknown site must fail before any request.
+function helperSite(site: Site): "tensorart" | "tensorhub" | "tusi" {
+  return site === "tensor" ? "tensorart" : site;
+}
+
+// Single-quote a value for embedding in the one shell command the agent
+// runs (the JSON bodies carry user text with quotes and spaces).
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+// Lenient scalar coercion for raw API rows: the save actions normalize
+// server-side, so a string/number/null arriving from the API never breaks
+// the stored shape the UI reads.
+function asStr(v: unknown, fallback = ""): string {
+  if (typeof v === "string") return v;
+  if (v == null) return fallback;
+  return String(v);
+}
+function asNum(v: unknown): number | undefined {
+  const n = typeof v === "number" ? v
+    : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+  return Number.isFinite(n) ? n : undefined;
+}
+function asArr(v: unknown): unknown[] {
+  return Array.isArray(v) ? v : [];
+}
+function asStrArr(v: unknown): string[] {
+  return asArr(v).filter((x): x is string => typeof x === "string");
+}
+
+/** Client-side Model.type values ("Checkpoint" / "LoRA" / "Embedding" /
+    "H3 Hybrid") from the API's uppercase modelType strings. */
+function normalizeModelTypeServer(raw: string): string {
+  const t = (raw ?? "").trim().toUpperCase();
+  if (t === "CHECKPOINT") return "Checkpoint";
+  if (t === "LORA" || t === "LYCORIS" || t === "LOCON" || t === "DORA" || t === "LOKR") return "LoRA";
+  if (t === "EMBEDDING" || t === "TEXTUAL_INVERSION") return "Embedding";
+  if (t === "H3 HYBRID" || t === "MINIMAX_H3" || t === "MINIMAX_H3_COMFY") return "H3 Hybrid";
+  return raw;
+}
+
+/**
+ * Map one raw model/search row onto the shape the Models tab reads
+ * (model.type, triggerWords, runs as a number, visibility from access).
+ * The API returns no author, cover, license, or size — those stay empty
+ * rather than invented. Raw fields are kept alongside, so nothing the
+ * API returned is lost.
+ */
+function normalizeSearchModel(raw: unknown): Record<string, unknown> {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const access = (r.access && typeof r.access === "object" ? r.access : {}) as Record<string, unknown>;
+  return {
+    ...r,
+    modelId: asStr(r.modelId),
+    projectId: asStr(r.projectId),
+    name: asStr(r.name) || asStr(r.projectName),
+    author: "",
+    type: normalizeModelTypeServer(asStr(r.modelType)),
+    coverUrl: undefined,
+    triggerWords: asStrArr(r.trainedWords),
+    runs: asNum(r.runCount),
+    downloads: undefined,
+    nsfw: false,
+    visibility: access.isPrivate === true ? "private" : "public",
+    license: undefined,
+    sizeBytes: undefined,
+  };
+}
+
+/**
+ * Map one raw model/detail row onto the shape the Models tab detail view
+ * reads (type, triggerWords, suggestedParams, files with filename +
+ * numeric sizeBytes, requiresExplicitFileId, downloads/runs as numbers).
+ * Description HTML is stripped to plain text for the text rendering.
+ */
+function normalizeModelDetail(raw: unknown): Record<string, unknown> {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const access = (r.access && typeof r.access === "object" ? r.access : {}) as Record<string, unknown>;
+  const files = asArr(r.files).map((f) => {
+    const fo = (f && typeof f === "object" ? f : {}) as Record<string, unknown>;
+    return {
+      modelFileId: asStr(fo.modelFileId),
+      filename: asStr(fo.name) || asStr(fo.filename),
+      sizeBytes: asNum(fo.sizeBytes) ?? 0,
+      baseModel: asStr(fo.baseModel) || asStr(r.baseModel) || undefined,
+    };
+  });
+  const sp = (r.suggestParams && typeof r.suggestParams === "object" ? r.suggestParams : null) as Record<string, unknown> | null;
+  const suggestedParams = sp
+    ? {
+      ...(asNum(sp.steps) !== undefined ? { steps: asNum(sp.steps) } : {}),
+      ...(asNum(sp.cfg ?? sp.cfgScale) !== undefined ? { cfg: asNum(sp.cfg ?? sp.cfgScale) } : {}),
+      ...(asStr(sp.sampler) ? { sampler: asStr(sp.sampler) } : {}),
+      ...(asStr(sp.scheduler) ? { scheduler: asStr(sp.scheduler) } : {}),
+      ...(asNum(sp.guidance ?? sp.guidanceScale) !== undefined ? { guidance: asNum(sp.guidance ?? sp.guidanceScale) } : {}),
+    }
+    : undefined;
+  const versions = asArr(r.versions);
+  const version = versions.find((v) => {
+    const vo = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+    return asStr(vo.modelId) !== "" && asStr(vo.modelId) === asStr(r.modelId);
+  }) ?? versions[0];
+  const versionName = version && typeof version === "object"
+    ? asStr((version as Record<string, unknown>).name) : "";
+  return {
+    ...r,
+    modelId: asStr(r.modelId),
+    projectId: asStr(r.projectId),
+    name: asStr(r.name) || asStr(r.projectName),
+    author: "",
+    type: normalizeModelTypeServer(asStr(r.modelType)),
+    description: asStr(r.description).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim(),
+    triggerWords: asStrArr(r.trainedWords),
+    suggestedParams,
+    compatibleLoraFamilies: asStrArr(r.compatibleLoraFamilies),
+    compatibleTools: asStrArr(r.recommendedTools),
+    files,
+    baseModel: asStr(r.baseModel) || undefined,
+    license: undefined,
+    nsfw: false,
+    visibility: access.isPrivate === true ? "private" : "public",
+    version: versionName || undefined,
+    downloads: asNum(r.downloadCount),
+    runs: asNum(r.runCount),
+    requiresExplicitFileId: r.requiresExplicitFileId === true,
+    coverUrl: undefined,
+  };
+}
+
+/**
+ * Map one raw task/list row onto the shape Recent tasks reads (taskId,
+ * credits, createdAtMs/finishedAtMs as numbers, moderationStatus lifted
+ * from the outputs — BLOCKED wins over REVIEWING over PASSED). Empty
+ * output URLs are dropped: a REVIEWING/BLOCKED output has no file.
+ */
+function normalizeListTask(raw: unknown): Record<string, unknown> {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const outputs = asArr(r.outputs).map((o) => {
+    const oo = (o && typeof o === "object" ? o : {}) as Record<string, unknown>;
+    const value = asStr(oo.value);
+    return {
+      type: asStr(oo.type),
+      ...(value ? { value } : {}),
+      seed: asStr(oo.seed) || undefined,
+      width: asNum(oo.width),
+      height: asNum(oo.height),
+      mimeType: asStr(oo.mimeType) || undefined,
+      moderationStatus: asStr(oo.moderationStatus) || undefined,
+    };
+  });
+  const statuses = outputs.map((o) => o.moderationStatus as string | undefined);
+  const moderationStatus = statuses.includes("BLOCKED") ? "BLOCKED"
+    : statuses.includes("REVIEWING") ? "REVIEWING"
+    : statuses[0] ?? null;
+  return {
+    ...r,
+    taskId: asStr(r.id ?? r.taskId),
+    toolName: asStr(r.toolName ?? r.tool),
+    status: asStr(r.status),
+    credits: asNum(r.credits) ?? null,
+    failCode: asStr(r.failCode) || undefined,
+    failSubCode: asStr(r.failSubCode) || undefined,
+    failMessage: asStr(r.failMessage) || undefined,
+    createdAtMs: asNum(r.createdAt ?? r.createdAtMs) ?? null,
+    finishedAtMs: asNum(r.finishedAt ?? r.finishedAtMs) ?? null,
+    requestedDurationSeconds: asNum(r.requestedDurationSeconds) ?? null,
+    moderationStatus,
+    outputs,
+  };
+}
+
 // Header logo setting, persisted in kv so it survives reloads. The custom
 // image bytes live in blobs (TensorArt page fetches are bot-blocked from
 // actions, so the agent bridge resolves the ID and saves the file back).
@@ -822,16 +996,19 @@ export const Actions = {
         nextCursor: z.string(),
         hasMore: z.boolean(),
         totalCount: z.string(),
+        error: z.string().nullable(),
         updatedAt: z.string(),
       }).nullable(),
       modelDetailResult: z.object({
         model: z.unknown(),
+        error: z.string().nullable(),
         updatedAt: z.string(),
       }).nullable(),
       listTasksResult: z.object({
         tasks: z.array(z.unknown()),
         nextCursor: z.string(),
         hasMore: z.boolean(),
+        error: z.string().nullable(),
         updatedAt: z.string(),
       }).nullable(),
       cancelTaskResult: z.object({
@@ -839,6 +1016,7 @@ export const Actions = {
         status: z.string(),
         alreadyCanceled: z.boolean(),
         creditsRefunded: z.boolean(),
+        error: z.string().nullable(),
         updatedAt: z.string(),
       }).nullable(),
     }),
@@ -883,32 +1061,32 @@ export const Actions = {
       );
       const deletedCount = HISTORY.filter((h) => deletedKeys.has(h.key)
         && !outputRows.some((o) => importedKeyOf(o) === h.key)).length;
-      let searchModelsResult: { models: unknown[]; nextCursor: string; hasMore: boolean; totalCount: string; updatedAt: string } | null = null;
+      let searchModelsResult: { models: unknown[]; nextCursor: string; hasMore: boolean; totalCount: string; error: string | null; updatedAt: string } | null = null;
       if (searchModelsRows[0]) {
         try {
-          const parsed = JSON.parse(searchModelsRows[0].value) as { models: unknown[]; nextCursor: string; hasMore: boolean; totalCount: string };
-          searchModelsResult = { ...parsed, updatedAt: searchModelsRows[0].updatedAt.toISOString() };
+          const parsed = JSON.parse(searchModelsRows[0].value) as { models: unknown[]; nextCursor: string; hasMore: boolean; totalCount: string; error?: string | null };
+          searchModelsResult = { ...parsed, error: parsed.error ?? null, updatedAt: searchModelsRows[0].updatedAt.toISOString() };
         } catch { /* ignore */ }
       }
-      let modelDetailResult: { model: unknown; updatedAt: string } | null = null;
+      let modelDetailResult: { model: unknown; error: string | null; updatedAt: string } | null = null;
       if (modelDetailRows[0]) {
         try {
-          const parsed = JSON.parse(modelDetailRows[0].value) as { model: unknown };
-          modelDetailResult = { ...parsed, updatedAt: modelDetailRows[0].updatedAt.toISOString() };
+          const parsed = JSON.parse(modelDetailRows[0].value) as { model: unknown; error?: string | null };
+          modelDetailResult = { ...parsed, error: parsed.error ?? null, updatedAt: modelDetailRows[0].updatedAt.toISOString() };
         } catch { /* ignore */ }
       }
-      let listTasksResult: { tasks: unknown[]; nextCursor: string; hasMore: boolean; updatedAt: string } | null = null;
+      let listTasksResult: { tasks: unknown[]; nextCursor: string; hasMore: boolean; error: string | null; updatedAt: string } | null = null;
       if (listTasksRows[0]) {
         try {
-          const parsed = JSON.parse(listTasksRows[0].value) as { tasks: unknown[]; nextCursor: string; hasMore: boolean };
-          listTasksResult = { ...parsed, updatedAt: listTasksRows[0].updatedAt.toISOString() };
+          const parsed = JSON.parse(listTasksRows[0].value) as { tasks: unknown[]; nextCursor: string; hasMore: boolean; error?: string | null };
+          listTasksResult = { ...parsed, error: parsed.error ?? null, updatedAt: listTasksRows[0].updatedAt.toISOString() };
         } catch { /* ignore */ }
       }
-      let cancelTaskResult: { taskId: string; status: string; alreadyCanceled: boolean; creditsRefunded: boolean; updatedAt: string } | null = null;
+      let cancelTaskResult: { taskId: string; status: string; alreadyCanceled: boolean; creditsRefunded: boolean; error: string | null; updatedAt: string } | null = null;
       if (cancelTaskRows[0]) {
         try {
-          const parsed = JSON.parse(cancelTaskRows[0].value) as { taskId: string; status: string; alreadyCanceled: boolean; creditsRefunded: boolean };
-          cancelTaskResult = { ...parsed, updatedAt: cancelTaskRows[0].updatedAt.toISOString() };
+          const parsed = JSON.parse(cancelTaskRows[0].value) as { taskId: string; status: string; alreadyCanceled: boolean; creditsRefunded: boolean; error?: string | null };
+          cancelTaskResult = { ...parsed, error: parsed.error ?? null, updatedAt: cancelTaskRows[0].updatedAt.toISOString() };
         } catch { /* ignore */ }
       }
       return {
@@ -1014,7 +1192,7 @@ export const Actions = {
   }),
 
   checkBalance: defineAction({
-    description: "Asks the agent to check the credit balance for one site (read-only, 0 credits) and save it for the header pill.",
+    description: "Checks the credit balance for one site via the vault helper (read-only, 0 credits) and saves it for the header pill.",
     request: z.object({ site: SITE_ENUM }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
@@ -1022,11 +1200,11 @@ export const Actions = {
       await ctx.agent.spawnTask(
         [
           `TA Studio balance check for ${SITES[site]} (site "${site}"). Read-only — spend nothing, submit nothing.`,
-          `1. Run: python3 ~/workspace/custom-skills/tensorart-generate/scripts/check_balance.py`,
-          `   That script routes by the configured key's prefix and prints one JSON line: {"site": ..., "totalAvailableCredits": ..., "dailyCredits": ..., "dailyResetAt": ..., "purchasedCredits": ..., "activityCredits": ...}.`,
-          `2. If the script reports no key file, fall back to the vault helper for the TensorArt site only: ${HELPER} account/balance '{}' — then use site "tensor" in the save call.`,
-          `3. Call the artifact action saveBalance on slug "tensorart-studio" with {"site": "<site as returned by the API>", "totalAvailableCredits": <n>, "dailyCredits": <n>, "dailyResetAt": <n>, "purchasedCredits": <n>, "activityCredits": <n>}. If the returned site does not match the requested site "${site}", save it anyway with the returned site and say so in your reply — do not re-run with another key.`,
-          `4. If both paths fail, call saveBalance with {"site": "${site}", "error": "<plain reason>"}. Do not retry.`,
+          `1. Run exactly this one command (the vault helper attaches that site's own key; it fails loudly before sending anything if the key is not registered — never run the skill's check_balance.py, it needs a key file that does not exist here, and never fall back to another site or key):`,
+          `${HELPER} --site ${helperSite(site)} account/balance '{}'`,
+          `   It prints one JSON line: {"code": "0", "message": "", "data": {"site": ..., "totalAvailableCredits": ..., "dailyCredits": ..., "dailyResetAt": ..., "purchasedCredits": ..., "activityCredits": ...}}. dailyResetAt may arrive as a string — convert it to a number (0 means no reset).`,
+          `2. If code is "0" and data.site is "${site}", call the artifact action saveBalance on slug "tensorart-studio" with {"site": "${site}", "totalAvailableCredits": <n>, "dailyCredits": <n>, "dailyResetAt": <n>, "purchasedCredits": <n>, "activityCredits": <n>}.`,
+          `3. If code is "0" but data.site is a different site, or the command fails, or code is not "0": call saveBalance with {"site": "${site}", "error": "<plain reason>"}. Do not save another site's balance under this site, do not retry, do not re-run with another key.`,
         ].join("\n"),
         { expectsAction: "saveBalance" },
       );
@@ -2365,8 +2543,9 @@ export const Actions = {
   }),
 
   searchModels: defineAction({
-    description: "Searches published community Checkpoints, LoRAs, Embeddings, and MiniMax-H3 Hybrid models with site-aware filtering (read-only, 0 credits).",
+    description: "Searches published community Checkpoints, LoRAs, Embeddings, and MiniMax-H3 Hybrid models on one site with site-aware filtering (read-only, 0 credits).",
     request: z.object({
+      site: SITE_ENUM,
       query: z.string().max(64).optional(),
       modelTypes: z.array(z.string().max(40)).max(10).optional(),
       baseModels: z.array(z.string().max(60)).max(10).optional(),
@@ -2376,19 +2555,20 @@ export const Actions = {
     }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
-      const cmdArgs = ["python3", "~/workspace/custom-skills/tensorart-generate/scripts/search_models.py"];
-      if (args.query) cmdArgs.push("--query", args.query);
-      if (args.modelTypes) args.modelTypes.forEach(t => { cmdArgs.push("--type", t); });
-      if (args.baseModels) args.baseModels.forEach(b => { cmdArgs.push("--base-model", b); });
-      if (args.sort) cmdArgs.push("--sort", args.sort);
-      if (args.limit) cmdArgs.push("--limit", String(args.limit));
-      if (args.cursor) cmdArgs.push("--cursor", args.cursor);
+      const body: Record<string, unknown> = { limit: args.limit ?? 10 };
+      if (args.query) body.query = args.query;
+      if (args.modelTypes) body.modelTypes = args.modelTypes;
+      if (args.baseModels) body.baseModels = args.baseModels;
+      if (args.sort) body.sort = args.sort;
+      if (args.cursor) body.cursor = args.cursor;
       await ctx.agent.spawnTask(
         [
-          `TensorArt Studio: search published community models (read-only, 0 credits, site-aware visibility filtering).`,
-          `Run: ${cmdArgs.join(" ")}`,
-          `The script prints one JSON line: {"models": [...], "nextCursor": "...", "hasMore": true, "totalCount": "..."}.`,
-          `Parse that JSON and call artifact action saveSearchModelsResult on slug "tensorart-studio" with the parsed object.`,
+          `TensorArt Studio: search published community models on ${SITES[args.site]} (site "${args.site}"). Read-only, 0 credits, site-aware visibility filtering.`,
+          `1. Run exactly this one command (the vault helper attaches that site's own key; it fails loudly before sending anything if the key is not registered — never run the skill's search_models.py, it needs a key file that does not exist here, and never fall back to another site or key):`,
+          `${HELPER} --site ${helperSite(args.site)} model/search ${shellQuote(JSON.stringify(body))}`,
+          `   It prints one JSON line: {"code": "0", "message": "", "data": {"models": [...], "nextCursor": "...", "hasMore": true, "totalCount": "..."}}.`,
+          `2. If code is "0", call the artifact action saveSearchModelsResult on slug "tensorart-studio" with the data object as-is ({"models": [...], "nextCursor": "...", "hasMore": true, "totalCount": "..."}) — the server normalizes the rows.`,
+          `3. If the command fails or code is not "0", call saveSearchModelsResult with {"models": [], "nextCursor": "", "hasMore": false, "totalCount": "0", "error": "<plain reason>"}. Do not retry, do not try another site or key.`,
         ].join("\n"),
         { expectsAction: "saveSearchModelsResult" },
       );
@@ -2397,17 +2577,23 @@ export const Actions = {
   }),
 
   saveSearchModelsResult: defineAction({
-    description: "Saves search models result from the agent.",
+    description: "Saves search models result from the agent (rows normalized server-side to the shape the Models tab reads).",
     request: z.object({
       models: z.array(z.unknown()),
-      nextCursor: z.string(),
-      hasMore: z.boolean(),
-      totalCount: z.string(),
+      nextCursor: z.union([z.string(), z.number()]).nullable().optional(),
+      hasMore: z.boolean().nullable().optional(),
+      totalCount: z.union([z.string(), z.number()]).nullable().optional(),
+      error: z.string().max(500).nullable().optional(),
     }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
-      // Store in kv for the frontend to retrieve
-      const value = JSON.stringify(args);
+      const value = JSON.stringify({
+        models: (Array.isArray(args.models) ? args.models : []).map(normalizeSearchModel),
+        nextCursor: args.nextCursor == null ? "" : String(args.nextCursor),
+        hasMore: args.hasMore === true,
+        totalCount: args.totalCount == null ? "0" : String(args.totalCount),
+        error: typeof args.error === "string" && args.error ? args.error : null,
+      });
       await ctx.db<typeof schema>().insert(schema.kv)
         .values({ key: "search-models-result", value })
         .onConflictDoUpdate({ target: schema.kv.key, set: { value, updatedAt: new Date() } });
@@ -2417,8 +2603,9 @@ export const Actions = {
   }),
 
   getModelDetail: defineAction({
-    description: "Inspects trigger words, author suggest params, usable files, compatible LoRA families & recommended tools for one community model (read-only, 0 credits).",
+    description: "Inspects trigger words, author suggest params, usable files, compatible LoRA families & recommended tools for one community model on one site (read-only, 0 credits).",
     request: z.object({
+      site: SITE_ENUM,
       modelId: z.string().regex(/^\d{10,25}$/).optional(),
       projectId: z.string().regex(/^\d{10,25}$/).optional(),
     }),
@@ -2427,15 +2614,17 @@ export const Actions = {
       if (!args.modelId && !args.projectId) {
         throw new Error("Either modelId or projectId is required.");
       }
-      const cmdArgs = ["python3", "~/workspace/custom-skills/tensorart-generate/scripts/get_model_detail.py"];
-      if (args.modelId) cmdArgs.push("--model-id", args.modelId);
-      if (args.projectId) cmdArgs.push("--project-id", args.projectId);
+      const body: Record<string, unknown> = {};
+      if (args.modelId) body.modelId = args.modelId;
+      if (args.projectId) body.projectId = args.projectId;
       await ctx.agent.spawnTask(
         [
-          `TensorArt Studio: get model detail (read-only, 0 credits).`,
-          `Run: ${cmdArgs.join(" ")}`,
-          `The script prints one JSON line: {"model": {...}}.`,
-          `Parse that JSON and call artifact action saveModelDetailResult on slug "tensorart-studio" with the parsed object.`,
+          `TensorArt Studio: get model detail on ${SITES[args.site]} (site "${args.site}"). Read-only, 0 credits.`,
+          `1. Run exactly this one command (the vault helper attaches that site's own key; it fails loudly before sending anything if the key is not registered — never run the skill's get_model_detail.py, it needs a key file that does not exist here, and never fall back to another site or key):`,
+          `${HELPER} --site ${helperSite(args.site)} model/detail ${shellQuote(JSON.stringify(body))}`,
+          `   It prints one JSON line: {"code": "0", "message": "", "data": {"model": {...}}}.`,
+          `2. If code is "0", call the artifact action saveModelDetailResult on slug "tensorart-studio" with the data object as-is ({"model": {...}}) — the server normalizes it.`,
+          `3. If the command fails or code is not "0", call saveModelDetailResult with {"model": null, "error": "<plain reason>"}. Do not retry, do not try another site or key.`,
         ].join("\n"),
         { expectsAction: "saveModelDetailResult" },
       );
@@ -2444,11 +2633,17 @@ export const Actions = {
   }),
 
   saveModelDetailResult: defineAction({
-    description: "Saves model detail result from the agent.",
-    request: z.object({ model: z.unknown() }),
+    description: "Saves model detail result from the agent (normalized server-side to the shape the Models tab detail view reads).",
+    request: z.object({
+      model: z.unknown(),
+      error: z.string().max(500).nullable().optional(),
+    }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
-      const value = JSON.stringify(args);
+      const value = JSON.stringify({
+        model: args.model != null ? normalizeModelDetail(args.model) : null,
+        error: typeof args.error === "string" && args.error ? args.error : null,
+      });
       await ctx.db<typeof schema>().insert(schema.kv)
         .values({ key: "model-detail-result", value })
         .onConflictDoUpdate({ target: schema.kv.key, set: { value, updatedAt: new Date() } });
@@ -2458,16 +2653,28 @@ export const Actions = {
   }),
 
   cancelJobTask: defineAction({
-    description: "Cancels a queued TensorArt task and refunds pre-charged credits (idempotent, read-only if already canceled).",
+    description: "Cancels a queued TensorArt task on its job's site and refunds pre-charged credits (idempotent, read-only if already canceled).",
     request: z.object({ taskId: z.string().regex(/^\d{10,25}$/) }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
+      // The task's site comes from the Studio job that submitted it —
+      // canceling on the wrong site would 403, so look it up instead of
+      // guessing from the active site. A task with no Studio job cannot
+      // be canceled from here; fail loudly with no request sent.
+      const rows = await ctx.db<typeof schema>().select().from(schema.jobs)
+        .where(eq(schema.jobs.taskId, args.taskId)).limit(1);
+      if (!rows[0]) {
+        throw new Error(`No Studio job found for task ${args.taskId} — cancel needs the job's recorded site.`);
+      }
+      const site = jobSite(rows[0]);
       await ctx.agent.spawnTask(
         [
-          `TensorArt Studio: cancel task ${args.taskId} and refund credits (idempotent if already canceled).`,
-          `Run: python3 ~/workspace/custom-skills/tensorart-generate/scripts/cancel_task.py "${args.taskId}"`,
-          `The script prints one JSON line: {"taskId": "...", "status": "...", "alreadyCanceled": false, "creditsRefunded": true}.`,
-          `Parse that JSON and call artifact action saveCancelTaskResult on slug "tensorart-studio" with the parsed object.`,
+          `TensorArt Studio: cancel task ${args.taskId} on ${SITES[site]} (site "${site}") and refund credits (idempotent if already canceled).`,
+          `1. Run exactly this one command (the vault helper attaches that site's own key; it fails loudly before sending anything if the key is not registered — never run the skill's cancel_task.py, it needs a key file that does not exist here, and never fall back to another site or key):`,
+          `${HELPER} --site ${helperSite(site)} task/cancel ${shellQuote(JSON.stringify({ taskId: args.taskId }))}`,
+          `   It prints one JSON line: {"code": "0", "message": "", "data": {"taskId": "...", "status": "...", "alreadyCanceled": false, "creditsRefunded": true}}.`,
+          `2. If code is "0", call the artifact action saveCancelTaskResult on slug "tensorart-studio" with the data object as-is.`,
+          `3. If the command fails or code is not "0", call saveCancelTaskResult with {"taskId": "${args.taskId}", "status": "", "alreadyCanceled": false, "creditsRefunded": false, "error": "<plain reason>"}. Do not retry, do not try another site or key.`,
         ].join("\n"),
         { expectsAction: "saveCancelTaskResult" },
       );
@@ -2480,12 +2687,19 @@ export const Actions = {
     request: z.object({
       taskId: z.string(),
       status: z.string(),
-      alreadyCanceled: z.boolean(),
-      creditsRefunded: z.boolean(),
+      alreadyCanceled: z.boolean().nullable().optional(),
+      creditsRefunded: z.boolean().nullable().optional(),
+      error: z.string().max(500).nullable().optional(),
     }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
-      const value = JSON.stringify(args);
+      const value = JSON.stringify({
+        taskId: args.taskId,
+        status: args.status,
+        alreadyCanceled: args.alreadyCanceled === true,
+        creditsRefunded: args.creditsRefunded === true,
+        error: typeof args.error === "string" && args.error ? args.error : null,
+      });
       await ctx.db<typeof schema>().insert(schema.kv)
         .values({ key: "cancel-task-result", value })
         .onConflictDoUpdate({ target: schema.kv.key, set: { value, updatedAt: new Date() } });
@@ -2495,8 +2709,9 @@ export const Actions = {
   }),
 
   listTasks: defineAction({
-    description: "Paginates recent OpenAPI/Skill tasks with optional status/tool-name filtering (read-only, 0 credits).",
+    description: "Paginates recent OpenAPI/Skill tasks on one site with optional status/tool-name filtering (read-only, 0 credits).",
     request: z.object({
+      site: SITE_ENUM,
       limit: z.number().int().min(1).max(50).optional(),
       cursor: z.string().max(40).optional(),
       status: z.string().max(40).optional(),
@@ -2504,17 +2719,18 @@ export const Actions = {
     }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
-      const cmdArgs = ["python3", "~/workspace/custom-skills/tensorart-generate/scripts/list_tasks.py"];
-      if (args.limit) cmdArgs.push("--limit", String(args.limit));
-      if (args.cursor) cmdArgs.push("--cursor", args.cursor);
-      if (args.status) cmdArgs.push("--status", args.status);
-      if (args.toolName) cmdArgs.push("--tool-name", args.toolName);
+      const body: Record<string, unknown> = { limit: args.limit ?? 20 };
+      if (args.cursor) body.cursor = args.cursor;
+      if (args.status) body.status = args.status;
+      if (args.toolName) body.toolName = args.toolName;
       await ctx.agent.spawnTask(
         [
-          `TensorArt Studio: list recent tasks (read-only, 0 credits).`,
-          `Run: ${cmdArgs.join(" ")}`,
-          `The script prints one JSON line: {"tasks": [...], "nextCursor": "...", "hasMore": true}.`,
-          `Parse that JSON and call artifact action saveListTasksResult on slug "tensorart-studio" with the parsed object.`,
+          `TensorArt Studio: list recent tasks on ${SITES[args.site]} (site "${args.site}"). Read-only, 0 credits.`,
+          `1. Run exactly this one command (the vault helper attaches that site's own key; it fails loudly before sending anything if the key is not registered — never run the skill's list_tasks.py, it needs a key file that does not exist here, and never fall back to another site or key):`,
+          `${HELPER} --site ${helperSite(args.site)} task/list ${shellQuote(JSON.stringify(body))}`,
+          `   It prints one JSON line: {"code": "0", "message": "", "data": {"tasks": [...], "nextCursor": "...", "hasMore": true}}.`,
+          `2. If code is "0", call the artifact action saveListTasksResult on slug "tensorart-studio" with the data object as-is ({"tasks": [...], "nextCursor": "...", "hasMore": true}) — the server normalizes the rows.`,
+          `3. If the command fails or code is not "0", call saveListTasksResult with {"tasks": [], "nextCursor": "", "hasMore": false, "error": "<plain reason>"}. Do not retry, do not try another site or key.`,
         ].join("\n"),
         { expectsAction: "saveListTasksResult" },
       );
@@ -2523,15 +2739,21 @@ export const Actions = {
   }),
 
   saveListTasksResult: defineAction({
-    description: "Saves list tasks result from the agent.",
+    description: "Saves list tasks result from the agent (rows normalized server-side to the shape Recent tasks reads).",
     request: z.object({
       tasks: z.array(z.unknown()),
-      nextCursor: z.string(),
-      hasMore: z.boolean(),
+      nextCursor: z.union([z.string(), z.number()]).nullable().optional(),
+      hasMore: z.boolean().nullable().optional(),
+      error: z.string().max(500).nullable().optional(),
     }),
     response: z.object({ ok: z.boolean() }),
     async handler(ctx, args) {
-      const value = JSON.stringify(args);
+      const value = JSON.stringify({
+        tasks: (Array.isArray(args.tasks) ? args.tasks : []).map(normalizeListTask),
+        nextCursor: args.nextCursor == null ? "" : String(args.nextCursor),
+        hasMore: args.hasMore === true,
+        error: typeof args.error === "string" && args.error ? args.error : null,
+      });
       await ctx.db<typeof schema>().insert(schema.kv)
         .values({ key: "list-tasks-result", value })
         .onConflictDoUpdate({ target: schema.kv.key, set: { value, updatedAt: new Date() } });
@@ -2540,3 +2762,9 @@ export const Actions = {
     },
   }),
 } satisfies ActionsModule;
+
+// Pure row normalizers, exported for unit checks: the Models tab and
+// Recent tasks depend on these exact shapes, and the raw API rows do not
+// match them (modelType vs type, trainedWords vs triggerWords, id vs
+// taskId, string counts/timestamps vs numbers).
+export { normalizeSearchModel, normalizeModelDetail, normalizeListTask, helperSite, shellQuote };
