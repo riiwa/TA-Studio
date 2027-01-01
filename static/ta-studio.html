@@ -80,13 +80,22 @@ details{margin-top:8px}
 summary{cursor:pointer;color:var(--dim)}
 .lora{display:flex;gap:6px;margin-top:6px}
 .lora input:first-child{flex:2}
+.adv{border:1px solid var(--border);border-radius:10px;padding:10px;margin-top:10px}
+.adv h3{font-size:13px;margin:0 0 6px}
+#modelResults{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-top:12px}
+.mcard{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;cursor:pointer;text-align:left;padding:0}
+.mcard img{width:100%;aspect-ratio:1;object-fit:cover;display:block;background:#000}
+.mcard .meta{padding:8px;font-size:12px}
+.mcard .meta b{display:block;font-size:13px}
+.viewtabs2{display:flex;gap:8px;padding:12px 16px 0;flex-wrap:wrap}
+.viewtabs2 button.sel{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
 footer{padding:16px;color:var(--dim);font-size:12px}
 </style>
 </head>
 <body>
 <header>
   <h1>TA Studio <span>· static</span></h1>
-  <span class="tag">36 tools · TensorArt / TensorHub / Tusi · quote-first · plain build, no presets</span>
+  <span class="tag">37 tools · TensorArt / TensorHub / Tusi · quote-first · plain build, no presets</span>
   <div class="keybox">
     <div class="pill">
       <button id="pillBody" type="button" class="pill-body" aria-label="Site and credits — tap to change site"><span id="pillSite">TensorArt</span><span style="color:rgba(255,255,255,.8)">·</span><span id="pillCredits">— credits</span></button>
@@ -94,6 +103,11 @@ footer{padding:16px;color:var(--dim);font-size:12px}
     </div>
   </div>
 </header>
+<div class="viewtabs2" role="tablist" aria-label="Views">
+  <button id="viewTabWorkspace" type="button" class="sel" role="tab">Workspace</button>
+  <button id="viewTabModels" type="button" role="tab">Models</button>
+  <button id="viewTabGallery" type="button" role="tab">Gallery</button>
+</div>
 <main>
   <section id="workspace">
     <div class="card">
@@ -124,6 +138,7 @@ footer{padding:16px;color:var(--dim);font-size:12px}
       </div>
       <div id="quoteBox"></div>
       <div id="status" style="margin-top:10px"></div>
+      <div id="jobBox" style="margin-top:10px"></div>
     </div>
     <div class="card">
       <h2>How this page talks to TensorArt</h2>
@@ -147,6 +162,18 @@ footer{padding:16px;color:var(--dim);font-size:12px}
       </div>
       <div id="pngResult" style="margin-top:10px"></div>
     </div>
+    <div class="card">
+      <h2>Recent tasks</h2>
+      <p class="note">Your recent OpenAPI tasks on this site (read-only, 0 credits). Click a task to load its details below.</p>
+      <div class="row">
+        <select id="taskStatusFilter" aria-label="Filter by status"><option value="">Any status</option></select>
+        <select id="taskToolFilter" aria-label="Filter by tool"><option value="">Any tool</option></select>
+        <button id="taskListBtn" type="button">Load tasks</button>
+      </div>
+      <div id="taskList" style="margin-top:10px"></div>
+      <div class="row" style="margin-top:8px"><button id="taskListNext" type="button" style="display:none">Next page</button></div>
+      <div id="taskDetail" style="margin-top:10px"></div>
+    </div>
   </section>
   <section id="gallerySec">
     <div class="card">
@@ -163,6 +190,23 @@ footer{padding:16px;color:var(--dim);font-size:12px}
     </div>
   </section>
 </main>
+<section id="modelsSec" style="display:none;padding:16px">
+  <div class="card">
+    <h2>Browse Models</h2>
+    <p class="note">Search published community models on the active site (read-only, 0 credits). “Use this checkpoint” writes into the workspace: Checkpoints go to the checkpoint field, LoRAs to the LoRA list, Embeddings to the embeddings list — never the wrong field. Any checkpoint change needs a fresh quote before generating.</p>
+    <div class="row">
+      <input id="modelQuery" type="text" placeholder="Search models…" maxlength="64" style="flex:2">
+      <select id="modelSort" aria-label="Sort"><option value="RELEVANCE">Relevance</option><option value="MOST_RUN">Most run</option><option value="HOT_TODAY">Hot today</option><option value="NEWEST">Newest</option><option value="LATEST_UPDATE">Latest update</option></select>
+      <button id="modelSearchBtn" type="button" class="primary">Search</button>
+    </div>
+    <div class="row" id="modelTypeFilters" style="margin-top:8px"></div>
+    <p class="note" id="modelCount"></p>
+    <div id="modelStatus" style="margin-top:8px"></div>
+    <div id="modelResults"></div>
+    <div class="row" style="margin-top:10px"><button id="modelNextBtn" type="button" style="display:none">Next page</button></div>
+    <div id="modelDetail" style="margin-top:12px"></div>
+  </div>
+</section>
 <div id="viewer" role="dialog" aria-label="Full-screen viewer">
   <div class="bar">
     <button id="vClose" type="button">✕ Close</button>
@@ -188,7 +232,7 @@ footer{padding:16px;color:var(--dim);font-size:12px}
     </div>
   </div>
 </div>
-<footer>TA Studio (static) — MIT. Tool list and defaults follow <a href="https://github.com/Tensor-Art/tensorart-skills" style="color:var(--accent2)">Tensor-Art/tensorart-skills</a> (tensorart-generate, commit 7f9c35c, REQ-273) and the live <code>tool/list</code> catalog (36 tools).</footer>
+<footer>TA Studio (static) — MIT. Tool list and defaults follow <a href="https://github.com/Tensor-Art/tensorart-skills" style="color:var(--accent2)">Tensor-Art/tensorart-skills</a> (tensorart-generate v1.3, REQ-288) and the live <code>tool/list</code> catalog (37 tools).</footer>
 <script>
 "use strict";
 /* TA Studio static — single file, no build step, no dependencies.
@@ -246,6 +290,12 @@ const SCHED = ["normal","karras","sgm_uniform","exponential","simple","ddim_unif
 const MOSS_S = ["er_sde","euler","heun","heunpp2","exp_heun_2_x0","dpmpp_sde","dpmpp_2m_sde"];
 const MOSS_SCH = ["simple","sgm_uniform","beta","normal","linear_quadratic"];
 const SMART_ASPECTS = ["auto","21:9","16:9","4:3","3:2","1:1","9:16","3:4","2:3","5:4","4:5"];
+const COMMUNITY_ASPECTS = ["auto","1:1","16:9","9:16","4:3","3:4","3:2","2:3"];
+const H3_SAMPLERS = ["res_multistep","euler","dpmpp_2m","deis","euler_ancestral"];
+const H3_SCHEDULERS = ["simple","sgm_uniform","beta","normal"];
+const MODEL_TYPES = ["CHECKPOINT","LORA","EMBEDDING","H3 Hybrid"];
+const MODEL_SORTS = ["RELEVANCE","MOST_RUN","HOT_TODAY","NEWEST","LATEST_UPDATE"];
+const TASK_STATUSES = ["WAITING","QUEUE_WAIT","PARSING","START","PROCESSING","FINISH","EXCEPTION","CANCELED"];
 const IMG_ACCEPT = "image/png,image/jpeg,image/webp";
 /* Tool catalog — same 36 tools, names, defaults, enums and costs as the
    fullstack version (client/src/tools.ts), verified via live tool/list. */
@@ -262,7 +312,8 @@ const TOOLS = [
 {name:"strong_text2image_nano_banana2",label:"Nano Banana 2",group:"Text2Img",kind:"image",cost:54.2,quote:false,variant:"smart",blurb:"Simple API model — prompt, size, aspect. No settings panel.",selects:[{key:"size",label:"Size",values:["1K","2K","4K"],def:"1K"},{key:"aspect",label:"Aspect",values:SMART_ASPECTS,def:"auto"}],defaults:{aspect:"auto",size:"1K"}},
 {name:"strong_text2image_wan27",label:"Wan 2.7 Image",group:"Text2Img",kind:"image",cost:11.0,quote:false,variant:"smart",blurb:"Simple API model — prompt, size, aspect.",selects:[{key:"size",label:"Size",values:["1K","2K"],def:"1K"},{key:"aspect",label:"Aspect",values:[...SMART_ASPECTS,"Keep"],def:"auto"}],defaults:{aspect:"auto",size:"1K"}},
 {name:"community_img2img",label:"Community Checkpoint Img2Img",group:"Img2Img",kind:"image",cost:1.0,quote:true,variant:"community",blurb:"Restyle a source image with any published checkpoint + LoRAs. Qwen-Image-2.1 checkpoints are rejected here — use Edit.",refs:{min:1,max:1,accept:IMG_ACCEPT,label:"Source image"},defaults:{width:768,height:1344,steps:10,denoise:0.65}},
-{name:"community_image_edit",label:"Community Checkpoint Edit",group:"Edit",kind:"image",cost:1.0,quote:true,variant:"community",blurb:"Instruction editing with 1–10 ordered images and any published Qwen-Image-2.1 or FLUX.3-Image-Klein checkpoint by version ID. Resolution 1MP/2MP/4MP. FLUX.3-Image-Klein checkpoints lock sampler euler / scheduler simple — the quote rejects other values.",refs:{min:1,max:10,accept:IMG_ACCEPT,label:"Reference images"},defaults:{steps:25,cfg:1,sampler:"euler",scheduler:"simple",resolution:"1MP"}},
+{name:"community_inpaint",label:"Community Checkpoint Inpaint",group:"Img2Img",kind:"image",cost:1.0,quote:true,variant:"community",blurb:"Mask-guided inpainting with published checkpoints (UNet, FLUX.1, KREA_2, MOSS-Image, Qwen-Image-2.1). FLUX.2, FLUX.3-Image-Klein and MiniMax-H3-Image are explicitly rejected. Mask must be an opaque grayscale PNG matching the source dimensions (≤2048px).",refs:{min:2,max:2,accept:IMG_ACCEPT,label:"Source + Mask"},defaults:{width:768,height:1344,steps:10,denoise:0.75}},
+{name:"community_image_edit",label:"Community Checkpoint Edit",group:"Edit",kind:"image",cost:1.0,quote:true,variant:"community",blurb:"Instruction editing: Qwen-Image-2.1 (1–10 images), FLUX.3-Image-Klein Distilled/Base (1–10 images), FLUX.2 Klein 4B/9B Distilled/Base (1–3 unique images, fixed denoise=1; Distilled: 4 steps/CFG 1/no negative; Base: 20 steps/CFG 3.5). Resolution 1MP/2MP/4MP. On FLUX.2 Klein, explicit non-auto aspectRatio is allowed; on Qwen/FLUX.3, auto + resolution preserves Image 1 aspect.",refs:{min:1,max:10,accept:IMG_ACCEPT,label:"Reference images"},defaults:{steps:25,cfg:1,sampler:"euler",scheduler:"simple",resolution:"1MP"}},
 {name:"image_edit_qwen_image_21",label:"Qwen-Image 2.1 Edit",group:"Edit",kind:"image",cost:3.0,quote:true,variant:"qwenEdit",blurb:"Instruction editing with 1–10 reference images. Refer to them as <image1>, <image2>… Output keeps the first image's aspect ratio.",refs:{min:1,max:10,accept:IMG_ACCEPT,label:"Reference images"},defaults:{steps:25,cfg:1,sampler:"euler",scheduler:"simple",resolution:"1MP"}},
 {name:"image_edit_qwen_image_21_turbo",label:"Qwen-Image 2.1 Turbo Edit",group:"Edit",kind:"image",cost:1.2,quote:true,variant:"qwenEdit",blurb:"Fast 8-step multi-image editing, Qwen-Image 2.1 Turbo (int8). 1–10 ordered images — refer to them as <image1>, <image2>… Output keeps Image 1's aspect ratio (EXIF-corrected), snapped to a 32px grid. Quote confirms exact credits and canvas size.",refs:{min:1,max:10,accept:IMG_ACCEPT,label:"Reference images"},defaults:{steps:8,cfg:1,sampler:"dpmpp_sde_gpu",scheduler:"linear_quadratic",resolution:"1MP"}},
 {name:"smart_edit_nano_banana2",label:"Nano Banana 2 Edit",group:"Edit",kind:"image",cost:54.2,quote:false,variant:"smart",blurb:"Simple API edit — image slot, prompt, size.",refs:{min:1,max:10,accept:IMG_ACCEPT,label:"Source images"},selects:[{key:"aspect",label:"Aspect",values:SMART_ASPECTS,def:"auto"},{key:"size",label:"Size",values:["1K","2K","4K"],def:"1K"}],defaults:{aspect:"auto",size:"1K"}},
@@ -291,7 +342,7 @@ const GROUPS = ["Text2Img","Img2Img","Edit","Video","Utilities"];
 const MAX_LORAS_IMAGE = 6, MAX_LORAS_VIDEO = 3;
 
 /* ---- form state ---- */
-const DEFAULT_FORM = {prompt:"",negative:"",checkpointId:"",checkpointName:"",width:1024,height:1024,count:1,steps:8,cfg:1,sampler:"euler",scheduler:"simple",seed:"",shift:1,denoise:0.75,loras:[],resolution:"768p",aspect:"16:9",size:"1K",duration:"5",ratio:"9:16-921600",mode:"NORMAL",extendLeft:"256",extendTop:"0",extendRight:"256",extendBottom:"0",feather:"32",garmentSize:"1024x1024",garmentQuality:"standard"};
+const DEFAULT_FORM = {prompt:"",negative:"",checkpointId:"",checkpointName:"",checkpointModelFileId:"",width:1024,height:1024,count:1,steps:8,cfg:1,sampler:"euler",scheduler:"simple",seed:"",shift:1,denoise:0.75,maskBlur:4,clipSkip:1,sdVae:"",embeddings:[],hiresFix:null,adetailer:[],controlnets:[],loras:[],resolution:"768p",aspect:"16:9",size:"1K",duration:"5",ratio:"9:16-921600",mode:"NORMAL",extendLeft:"256",extendTop:"0",extendRight:"256",extendBottom:"0",feather:"32",garmentSize:"1024x1024",garmentQuality:"standard"};
 let form = loadForm();
 let refs = []; // {file, name, type, previewUrl, uploadedUrl}
 let curTool = TOOLS.find(t=>t.name==="text2image_qwen_image_21_turbo") || TOOLS[0];
@@ -714,7 +765,7 @@ async function readPngFile(file){
   return meta;
 }
 
-function loadForm(){ try{ const s = JSON.parse(localStorage.getItem(LS_FORM)||"null"); if(s && typeof s==="object") return {...DEFAULT_FORM, ...s, loras: Array.isArray(s.loras)?s.loras:[]}; }catch(e){} return {...DEFAULT_FORM, loras:[]}; }
+function loadForm(){ try{ const s = JSON.parse(localStorage.getItem(LS_FORM)||"null"); if(s && typeof s==="object") return {...DEFAULT_FORM, ...s, loras: Array.isArray(s.loras)?s.loras:[], embeddings: Array.isArray(s.embeddings)?s.embeddings:[], adetailer: Array.isArray(s.adetailer)?s.adetailer:[], controlnets: Array.isArray(s.controlnets)?s.controlnets:[], hiresFix: (s.hiresFix && typeof s.hiresFix==="object")?s.hiresFix:null}; }catch(e){} return {...DEFAULT_FORM, loras:[], embeddings:[], adetailer:[], controlnets:[], hiresFix:null}; }
 function saveForm(){ try{ localStorage.setItem(LS_FORM, JSON.stringify({...form, prompt: form.prompt, negative: form.negative})); }catch(e){} }
 function loadGallery(){ try{ return JSON.parse(localStorage.getItem(LS_GAL)||"[]"); }catch(e){ return []; } }
 function saveGallery(){ try{ localStorage.setItem(LS_GAL, JSON.stringify(gallery)); }catch(e){} }
@@ -765,16 +816,89 @@ function buildInputs(){
     }
     case "community": {
       if(!/^\d{10,}$/.test(form.checkpointId.trim())) throw new Error("Checkpoint ID must be the 64-bit model version ID (digits only).");
+      const fileId = (form.checkpointModelFileId||"").trim();
+      if(fileId && !/^\d+$/.test(fileId)) throw new Error("Checkpoint file ID must be digits only.");
       if(tool.name==="community_image_edit"){
         if(refs.length>10) throw new Error("Community Checkpoint Edit takes at most 10 images — remove some references.");
-        const eopts={resolution:["1MP","2MP","4MP"].includes(form.resolution)?form.resolution:"1MP",steps:Math.min(60,Math.max(1,Math.round(form.steps)||25)),cfgScale:form.cfg,sampler:form.sampler,scheduler:form.scheduler,seed:seedValue()};
+        const eopts={steps:Math.min(60,Math.max(1,Math.round(form.steps)||25)),cfgScale:form.cfg,sampler:form.sampler,scheduler:form.scheduler,seed:seedValue()};
+        if(form.aspect && form.aspect!=="auto") eopts.aspectRatio = form.aspect;
+        else if(["1MP","2MP","4MP"].includes(form.resolution)) eopts.resolution = form.resolution;
+        else eopts.resolution = "1MP";
+        eopts.count = Math.max(1,Math.min(4,Math.round(form.count)||1));
+        if(fileId) eopts.checkpointModelFileId = fileId;
         const eloras = cleanLoras(MAX_LORAS_IMAGE).map(l=>({...l,weight:Math.min(2,Math.max(-2,l.weight))})); if(eloras.length) eopts.loras = eloras;
         return [S(prompt),S(form.checkpointId.trim()),A(refs.map((_,i)=>refObj(i))),O(eopts)];
       }
-      const opts={width:form.width,height:form.height,steps:form.steps,cfgScale:form.cfg,sampler:form.sampler,scheduler:form.scheduler,seed:seedValue(),modelSamplingShift:form.shift};
+      if(tool.name==="community_inpaint"){
+        if(refs.length!==2) throw new Error("Community Inpaint requires exactly 2 images: source image + mask image.");
+        const dn = form.denoise;
+        if(!(dn>=0.1 && dn<=1.0)) throw new Error("Denoising strength must be 0.1–1.0 (got "+dn+") — adjust it, it is never clamped.");
+        const mb = Math.round(form.maskBlur);
+        if(!(mb>=0 && mb<=64)) throw new Error("Mask blur must be 0–64 (got "+mb+"). Note: maskBlur=0 is only allowed on MOSS-Image checkpoints.");
+        const iopts={steps:form.steps,cfgScale:form.cfg,sampler:form.sampler,scheduler:form.scheduler,seed:seedValue(),denoisingStrength:dn,maskBlur:mb};
+        if(form.aspect && form.aspect!=="auto") iopts.aspectRatio = form.aspect;
+        else { iopts.width = form.width; iopts.height = form.height; }
+        if(form.negative.trim()) iopts.negativePrompt = form.negative.trim();
+        if(fileId) iopts.checkpointModelFileId = fileId;
+        const iloras = cleanLoras(MAX_LORAS_IMAGE); if(iloras.length) iopts.loras = iloras;
+        return [S(prompt),S(form.checkpointId.trim()),O(refObj(0)),O(refObj(1)),O(iopts)];
+      }
+      const opts={steps:form.steps,cfgScale:form.cfg,sampler:form.sampler,scheduler:form.scheduler,seed:seedValue(),modelSamplingShift:form.shift};
+      if(form.aspect && form.aspect!=="auto") opts.aspectRatio = form.aspect;
+      else { opts.width = form.width; opts.height = form.height; }
+      opts.count = Math.max(1,Math.min(4,Math.round(form.count)||1));
       if(form.negative.trim()) opts.negativePrompt = form.negative.trim();
+      if(fileId) opts.checkpointModelFileId = fileId;
       const loras = cleanLoras(MAX_LORAS_IMAGE); if(loras.length) opts.loras = loras;
-      if(tool.name==="community_img2img"){ opts.denoisingStrength = form.denoise; return [S(prompt),S(form.checkpointId.trim()),O(refObj(0)),O(opts)]; }
+      if(form.clipSkip>1){
+        if(!Number.isInteger(form.clipSkip)||form.clipSkip<1||form.clipSkip>12) throw new Error("clipSkip must be 1–12 (got "+form.clipSkip+").");
+        opts.clipSkip = form.clipSkip;
+      }
+      if(form.sdVae && form.sdVae.trim()!=="") opts.sdVae = form.sdVae.trim();
+      const embs = (form.embeddings||[]).filter(e=>/^\d{10,}$/.test(String(e.modelId||"").trim())).slice(0,6).map(e=>{ const en={modelId:String(e.modelId).trim()}; if(e.modelFileId && String(e.modelFileId).trim()!=="") en.modelFileId = String(e.modelFileId).trim(); return en; });
+      if(embs.length) opts.embeddings = embs;
+      if(form.hiresFix){
+        if(tool.name!=="community_text2image") throw new Error("hiresFix is only supported on community_text2image (not img2img, edit, or inpaint).");
+        const hf = form.hiresFix;
+        if(!hf.upscaler || !String(hf.upscaler).trim()) throw new Error("hiresFix requires an upscaler to be selected.");
+        if(!(hf.scale>=1 && hf.scale<=4)) throw new Error("hiresFix scale must be 1–4 (got "+hf.scale+").");
+        if(!(hf.secondPassSteps>=1 && hf.secondPassSteps<=60)) throw new Error("hiresFix secondPassSteps must be 1–60 (got "+hf.secondPassSteps+").");
+        if(!(hf.denoisingStrength>=0.1 && hf.denoisingStrength<=1.0)) throw new Error("hiresFix denoisingStrength must be 0.1–1.0 (got "+hf.denoisingStrength+").");
+        opts.hiresFix = {upscaler:String(hf.upscaler).trim(),scale:hf.scale,secondPassSteps:Math.round(hf.secondPassSteps),denoisingStrength:hf.denoisingStrength};
+      }
+      if(form.adetailer && form.adetailer.length){
+        if(tool.name!=="community_text2image" && tool.name!=="community_img2img") throw new Error("adetailer is only supported on community_text2image and community_img2img (not edit or inpaint).");
+        if(form.adetailer.length>2) throw new Error("adetailer supports at most 2 passes (got "+form.adetailer.length+").");
+        opts.adetailer = {args: form.adetailer.slice(0,2).map(p=>{
+          if(!p.model || !String(p.model).trim()) throw new Error("Each adetailer pass requires a model (detector) to be selected.");
+          const c={model:String(p.model).trim()};
+          if(p.prompt && String(p.prompt).trim()) c.prompt = String(p.prompt).trim();
+          if(p.negativePrompt && String(p.negativePrompt).trim()) c.negativePrompt = String(p.negativePrompt).trim();
+          if(p.confidence!=null && p.confidence!==""){ if(!(p.confidence>=0 && p.confidence<=1)) throw new Error("adetailer confidence must be 0–1 (got "+p.confidence+")."); c.confidence = p.confidence; }
+          if(p.denoisingStrength!=null && p.denoisingStrength!==""){ if(!(p.denoisingStrength>=0.1 && p.denoisingStrength<=1.0)) throw new Error("adetailer denoisingStrength must be 0.1–1.0 (got "+p.denoisingStrength+")."); c.denoisingStrength = p.denoisingStrength; }
+          if(p.steps!=null && p.steps!==""){ if(!(p.steps>=1 && p.steps<=60)) throw new Error("adetailer steps must be 1–60 (got "+p.steps+")."); c.steps = Math.round(p.steps); }
+          if(p.cfgScale!=null && p.cfgScale!=="") c.cfgScale = p.cfgScale;
+          if(p.loras && p.loras.length){ const cl = p.loras.filter(l=>/^\d{10,}$/.test(String(l.modelId||"").trim())).map(l=>({modelId:String(l.modelId).trim(),weight:l.weight})); if(cl.length) c.loras = cl; }
+          return c;
+        })};
+      }
+      if(form.controlnets && form.controlnets.length){
+        if(tool.name!=="community_text2image" && tool.name!=="community_img2img") throw new Error("controlnets is only supported on community_text2image and community_img2img (not edit or inpaint).");
+        opts.controlnets = form.controlnets.map(cn=>{
+          if(cn.refIndex==null || cn.refIndex<0 || cn.refIndex>=refs.length) throw new Error("Each controlnet needs a picked reference image — attach one and pick it in the controlnet row.");
+          if(!cn.model || !String(cn.model).trim()) throw new Error("Each controlnet requires a model to be selected.");
+          if(!cn.module || !String(cn.module).trim()) throw new Error("Each controlnet requires a module (preprocessor) to be selected.");
+          if(!(cn.weight>=0 && cn.weight<=2)) throw new Error("controlnet weight must be 0–2 (got "+cn.weight+").");
+          if(!(cn.guidanceStart>=0 && cn.guidanceStart<=1)) throw new Error("controlnet guidanceStart must be 0–1 (got "+cn.guidanceStart+").");
+          if(!(cn.guidanceEnd>=0 && cn.guidanceEnd<=1)) throw new Error("controlnet guidanceEnd must be 0–1 (got "+cn.guidanceEnd+").");
+          return {inputImage: refObj(cn.refIndex), model:String(cn.model).trim(), module:String(cn.module).trim(), weight:cn.weight, guidanceStart:cn.guidanceStart, guidanceEnd:cn.guidanceEnd, controlMode:cn.controlMode||"Balanced", pixelPerfect: cn.pixelPerfect!==false};
+        });
+      }
+      if(tool.name==="community_img2img"){
+        if(!(form.denoise>=0.1 && form.denoise<=1.0)) throw new Error("Denoising strength must be 0.1–1.0 (got "+form.denoise+").");
+        opts.denoisingStrength = form.denoise;
+        return [S(prompt),S(form.checkpointId.trim()),O(refObj(0)),O(opts)];
+      }
       return [S(prompt),S(form.checkpointId.trim()),O(opts)];
     }
     case "qwenEdit": {
@@ -807,7 +931,16 @@ function buildInputs(){
       if(form.resolution==="1080p" && form.mode!=="NORMAL") throw new Error("1080p cannot combine with FAST or PIKA_FLEX — pick NORMAL, or drop to 480p/768p.");
       if(form.mode==="PIKA_FLEX" && Number(form.duration)<5) throw new Error("PIKA_FLEX needs a duration of 5-15 seconds.");
       const opts={mode:form.mode,resolution:form.resolution,aspectRatio:form.aspect,duration:Number(form.duration)};
-      if(h3Adjustable()) opts.steps = h3Steps();
+      if(h3Adjustable()){
+        opts.steps = h3Steps();
+        opts.sampler = H3_SAMPLERS.includes(form.sampler) ? form.sampler : "res_multistep";
+        opts.scheduler = H3_SCHEDULERS.includes(form.scheduler) ? form.scheduler : "simple";
+      }
+      if(h3Adjustable() && form.checkpointId && form.checkpointId.trim()){
+        opts.checkpointModelId = form.checkpointId.trim();
+        const hfid = (form.checkpointModelFileId||"").trim();
+        if(hfid){ if(!/^\d+$/.test(hfid)) throw new Error("Checkpoint file ID must be digits only."); opts.checkpointModelFileId = hfid; }
+      }
       const loras = cleanLoras(MAX_LORAS_VIDEO); if(loras.length) opts.loras = loras;
       if(tool.name==="text2video_minimax_h3") return [S(prompt),O(opts)];
       if(tool.name==="image2video_minimax_h3"){ const frames={firstFrame:refObj(0)}; if(refs.length>1) frames.lastFrame = refObj(1); return [S(prompt),O(frames),O(opts)]; }
@@ -989,12 +1122,349 @@ function collectOutputUrls(node, found){
   return found;
 }
 
+/* ---- v1.3: mask validation, Models tab, task control ---- */
+/* PNG mask header: colour type 0 = grayscale, 4 = grayscale+alpha (both
+   single-channel); 2/6 = RGB/RGBA (rejected); 3 = palette — the header
+   cannot prove the palette is grayscale, so it is rejected with a named
+   error. Opacity (alpha 255 everywhere) is checked by the canvas pixel
+   scan in validateInpaintRefs where a canvas exists; the header alone
+   cannot prove it. */
+function pngMaskInfo(bytes){
+  if(!bytes || bytes.length < 33) throw new Error("Mask file is too small to be a PNG.");
+  for(let i=0;i<8;i++) if(bytes[i]!==PNG_SIG[i]) throw new Error("Mask must be a PNG file.");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const type = String.fromCharCode(bytes[12],bytes[13],bytes[14],bytes[15]);
+  if(type!=="IHDR") throw new Error("Mask PNG has no IHDR chunk.");
+  const width = view.getUint32(16), height = view.getUint32(20);
+  const bitDepth = bytes[24], colorType = bytes[25];
+  const channels = {0:1,2:3,3:1,4:2,6:4}[colorType];
+  if(channels==null) throw new Error("Mask PNG has an unknown colour type ("+colorType+").");
+  return {width, height, bitDepth, colorType, channels, isGrayscale: colorType===0 || colorType===4};
+}
+function validateMaskHeader(bytes, srcW, srcH){
+  const errors = [];
+  let info = null;
+  try{ info = pngMaskInfo(bytes); }
+  catch(e){ return {ok:false, errors:[e.message], info:null}; }
+  if(!info.isGrayscale){
+    if(info.colorType===3) errors.push("Mask must be an opaque grayscale PNG — a palette PNG cannot be verified as grayscale from its header. Re-save it as a grayscale PNG.");
+    else errors.push("Mask must be an opaque grayscale PNG (colour type 0 or 4) — got colour type "+info.colorType+" (RGB/RGBA).");
+  }
+  if(info.width!==srcW || info.height!==srcH) errors.push("Mask must match the source image dimensions exactly (EXIF-oriented): mask is "+info.width+"×"+info.height+", source is "+srcW+"×"+srcH+".");
+  if(info.width>2048 || info.height>2048) errors.push("Mask must be ≤2048px per side — got "+info.width+"×"+info.height+".");
+  return {ok: errors.length===0, errors, info};
+}
+function imageDims(file){
+  return new Promise((resolve, reject)=>{
+    if(typeof Image==="undefined") return reject(new Error("Image loading is unavailable in this environment."));
+    const url = URL.createObjectURL(file);
+    const im = new Image();
+    im.onload = ()=>{ URL.revokeObjectURL(url); resolve({width: im.naturalWidth, height: im.naturalHeight}); };
+    im.onerror = ()=>{ URL.revokeObjectURL(url); reject(new Error("Could not read the source image dimensions.")); };
+    im.src = url;
+  });
+}
+async function maskPixelsAreOpaqueGrayscale(file){
+  if(typeof document==="undefined" || !document.createElement) return {checked:false};
+  try{
+    const bmp = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    canvas.width = bmp.width; canvas.height = bmp.height;
+    const ctx = canvas.getContext("2d");
+    if(!ctx) return {checked:false};
+    ctx.drawImage(bmp, 0, 0);
+    const data = ctx.getImageData(0, 0, bmp.width, bmp.height).data;
+    for(let i=0;i<data.length;i+=4){
+      if(data[i]!==data[i+1] || data[i+1]!==data[i+2]) return {checked:true, ok:false, reason:"Mask pixels are not grayscale — red, green and blue differ somewhere in the mask."};
+      if(data[i+3]!==255) return {checked:true, ok:false, reason:"Mask is not opaque — some pixels have alpha below 255."};
+    }
+    return {checked:true, ok:true};
+  }catch(e){ return {checked:false}; }
+}
+async function validateInpaintRefs(){
+  if(curTool.name!=="community_inpaint") return;
+  if(refs.length!==2) throw new Error("Community Inpaint requires exactly 2 images: source image + mask image.");
+  const src = refs[0], mask = refs[1];
+  const dims = await imageDims(src.file);
+  const bytes = new Uint8Array(await mask.file.arrayBuffer());
+  const res = validateMaskHeader(bytes, dims.width, dims.height);
+  if(!res.ok) throw new Error("Mask validation failed:\n- "+res.errors.join("\n- "));
+  const px = await maskPixelsAreOpaqueGrayscale(mask.file);
+  if(px.checked && !px.ok) throw new Error("Mask validation failed:\n- "+px.reason);
+}
+
+/* ---- Models tab (POST model/search + model/detail, 0 credits) ---- */
+function normalizeModelType(t){
+  return String(t||"").trim().toUpperCase();
+}
+function buildModelSearchPayload(o){
+  const out = {};
+  const limit = o.limit==null ? 20 : o.limit;
+  if(!Number.isInteger(limit) || limit<1 || limit>30) throw new Error("Model search limit must be 1–30 (got "+limit+").");
+  out.limit = limit;
+  if(o.query!=null && String(o.query).trim()!==""){
+    const q = String(o.query).trim();
+    if(q.length>64) throw new Error("Model search query must be ≤64 characters (got "+q.length+").");
+    out.query = q;
+  }
+  const types = (o.types||[]).map(t=>String(t).trim()).filter(Boolean);
+  const modelTypes = [], baseModels = [];
+  for(const t of types){
+    const up = t.toUpperCase();
+    if(up==="H3 HYBRID" || up==="H3_HYBRID") baseModels.push("MINIMAX_H3_COMFY");
+    else if(["CHECKPOINT","LORA","EMBEDDING","TEXTUAL_INVERSION","LYCORIS","LOCON","DORA","LOKR","CONTROLNET","VAE"].includes(up)) modelTypes.push(up);
+    else throw new Error("Unsupported model type "+JSON.stringify(t)+" — use CHECKPOINT, LORA, EMBEDDING, or H3 Hybrid.");
+  }
+  if(modelTypes.length) out.modelTypes = [...new Set(modelTypes)];
+  if(baseModels.length) out.baseModels = [...new Set(baseModels)];
+  if(o.sort!=null && String(o.sort).trim()!==""){
+    const s = String(o.sort).trim().toUpperCase();
+    if(!MODEL_SORTS.includes(s)) throw new Error("Unsupported model sort "+JSON.stringify(o.sort)+" — use RELEVANCE, MOST_RUN, HOT_TODAY, NEWEST, or LATEST_UPDATE. (downloads is not a valid sort.)");
+    out.sort = s;
+  }
+  if(o.cursor!=null && String(o.cursor).trim()!==""){
+    const c = String(o.cursor).trim();
+    if(!/^\d+$/.test(c)) throw new Error("Model search cursor must be a positive integer string.");
+    out.cursor = c;
+  }
+  return out;
+}
+let modelSearchState = {query:"", types:[], sort:"RELEVANCE", nextCursor:"", hasMore:false, totalCount:"0"};
+let modelDetailCache = null;
+function modelKind(model){
+  const t = normalizeModelType(model.type);
+  if(t==="LORA" || t==="LYCORIS" || t==="LOCON" || t==="DORA" || t==="LOKR") return "lora";
+  if(t==="EMBEDDING" || t==="TEXTUAL_INVERSION") return "embedding";
+  if(t==="CHECKPOINT") return "checkpoint";
+  if(t==="H3 HYBRID" || t==="H3_HYBRID") return "checkpoint";
+  return "other";
+}
+async function searchModels(append){
+  const payload = buildModelSearchPayload({query: modelSearchState.query, types: modelSearchState.types, sort: modelSearchState.sort, limit: 20, cursor: append ? modelSearchState.nextCursor : undefined});
+  setModelStatus("Searching models…");
+  const d = await ta("model/search", payload);
+  const models = d.models || [];
+  modelSearchState.nextCursor = d.nextCursor || "";
+  modelSearchState.hasMore = !!d.hasMore;
+  modelSearchState.totalCount = String(d.totalCount ?? models.length);
+  renderModelResults(models, append);
+  setModelStatus("");
+  const mc = $("modelCount"); if(mc) mc.textContent = "Showing "+(append?"more of ":"")+models.length+" of "+modelSearchState.totalCount+" models on "+SITES[curSite].label+".";
+  $("modelNextBtn").style.display = modelSearchState.hasMore ? "" : "none";
+  return models;
+}
+function setModelStatus(html){
+  const s = $("modelStatus"); if(s) s.innerHTML = html || "";
+}
+function renderModelResults(models, append){
+  const wrap = $("modelResults"); if(!wrap) return;
+  if(!append) wrap.innerHTML = "";
+  if(!models.length && !append){ wrap.innerHTML = "<p class='note'>No models found. Try adjusting the search or filters.</p>"; return; }
+  for(const m of models){
+    const card = el("button", "mcard"); card.type = "button";
+    const cover = m.coverUrl || m.cover || "";
+    card.innerHTML = (cover ? "<img src='"+esc(cover)+"' alt=''>" : "")
+      + "<div class='meta'><b>"+esc(m.name||m.modelId||"Unnamed")+"</b>"
+      + "<span class='muted'>by "+esc(m.author||"")+" · "+esc(normalizeModelType(m.type)||"")+"</span><br>"
+      + ((m.triggerWords||[]).slice(0,3).map(w=>"<span class='chip'>"+esc(w)+"</span>").join(""))
+      + "<br><span class='muted'>"+(m.downloads!=null?Number(m.downloads).toLocaleString()+" downloads · ":"")+(m.runs!=null?Number(m.runs).toLocaleString()+" runs":"")+"</span></div>";
+    card.onclick = ()=>{ void loadModelDetail(m); };
+    wrap.appendChild(card);
+  }
+}
+async function loadModelDetail(m){
+  setModelStatus("Loading model details…");
+  const body = m.projectId ? {projectId: String(m.projectId)} : {modelId: String(m.modelId)};
+  const d = await ta("model/detail", body);
+  const model = d.model || d;
+  modelDetailCache = model;
+  renderModelDetail(model);
+  setModelStatus("");
+}
+function renderModelDetail(model){
+  const box = $("modelDetail"); if(!box) return;
+  const kind = modelKind(model);
+  const files = model.files || [];
+  const sp = model.suggestedParams || model.suggestedParameters || null;
+  const fams = model.compatibleLoraFamilies || [];
+  const triggers = model.triggerWords || [];
+  box.innerHTML = "<div class='card'><h2>"+esc(model.name||"")+"</h2>"
+    + "<p class='note'>by "+esc(model.author||"")+" · "+esc(normalizeModelType(model.type)||"")+" · ID <code>"+esc(String(model.modelId||""))+"</code></p>"
+    + (model.description ? "<p style='white-space:pre-wrap'>"+esc(model.description)+"</p>" : "")
+    + (triggers.length ? "<p><b>Trigger words:</b> "+triggers.map(w=>"<span class='chip'>"+esc(w)+"</span>").join("")+"</p>" : "")
+    + (sp ? "<p class='note'><b>Suggested params:</b> "+esc(JSON.stringify(sp))+"</p>" : "")
+    + (files.length ? "<p><b>Files:</b></p><ul class='note'>"+files.map(f=>"<li>"+esc(f.filename||f.modelFileId||"")+" — file ID <code>"+esc(String(f.modelFileId||""))+"</code>"+(f.sizeBytes!=null?" · "+(f.sizeBytes/1048576).toFixed(1)+" MB":"")+(f.baseModel?" · base "+esc(f.baseModel):"")+"</li>").join("")+"</ul>" : "<p class='note'>No model files listed.</p>")
+    + (model.requiresExplicitFileId ? "<p class='warn'>This model requires an explicit file ID — the first file's ID will be used.</p>" : "")
+    + (fams.length ? "<p><b>Compatible LoRA families:</b> "+fams.map(f=>"<span class='chip'>"+esc(f)+"</span>").join("")+"</p>" : "")
+    + "<div class='row'><button type='button' class='primary' id='useModelBtn'>Use this "+(kind==="lora"?"LoRA":kind==="embedding"?"embedding":"checkpoint")+"</button>"
+    + "<button type='button' id='modelBackBtn'>Back to results</button></div>"
+    + "<div id='modelUseMsg' style='margin-top:8px'></div></div>";
+  $("modelBackBtn").onclick = ()=>{ box.innerHTML = ""; modelDetailCache = null; };
+  $("useModelBtn").onclick = ()=>{
+    const msg = $("modelUseMsg");
+    try{
+      const note = useModel(model);
+      if(msg) msg.innerHTML = "<span class='ok'>"+esc(note)+"</span>";
+    }catch(e){ if(msg) msg.innerHTML = "<span class='err'>"+esc(e.message)+"</span>"; }
+  };
+}
+function useModel(model){
+  const kind = modelKind(model);
+  const id = String(model.modelId||"").trim();
+  if(!/^\d+$/.test(id)) throw new Error("This model has no numeric version ID to use.");
+  const fileId = (model.requiresExplicitFileId && (model.files||[])[0]) ? String((model.files||[])[0].modelFileId||"") : "";
+  if(kind==="lora"){
+    const max = curTool.kind==="video" ? MAX_LORAS_VIDEO : MAX_LORAS_IMAGE;
+    if(form.loras.some(l=>String(l.modelId).trim()===id)) throw new Error("Already selected — this LoRA is already in the LoRA list.");
+    if(form.loras.length>=max) throw new Error("LoRA list is full ("+max+" max for "+(curTool.kind==="video"?"video":"image")+" tools) — remove one first.");
+    form.loras.push({modelId:id, name:model.name||"", weight:0.8});
+    saveForm(); renderSettings(); showView("workspace");
+    return "LoRA "+id+" added to the LoRA list for "+curTool.label+". Re-quote before generating.";
+  }
+  if(kind==="embedding"){
+    if(curTool.name!=="community_text2image" && curTool.name!=="community_img2img") throw new Error("Embeddings only work on community_text2image / community_img2img — switch to one of those modes first.");
+    if(form.embeddings.some(e=>String(e.modelId).trim()===id)) throw new Error("Already selected — this embedding is already in the embeddings list.");
+    if(form.embeddings.length>=6) throw new Error("Embeddings list is full (6 max) — remove one first.");
+    const row = {modelId:id}; if(fileId) row.modelFileId = fileId;
+    form.embeddings.push(row);
+    saveForm(); renderSettings(); showView("workspace");
+    return "Embedding "+id+" added to the embeddings list for "+curTool.label+". Re-quote before generating.";
+  }
+  if(kind==="checkpoint"){
+    if(form.checkpointId.trim()===id) throw new Error("Already selected — this checkpoint is already set.");
+    form.checkpointId = id;
+    form.checkpointName = model.name||"";
+    form.checkpointModelFileId = fileId || "";
+    saveForm(); renderSettings(); showView("workspace");
+    return "Checkpoint "+id+" set for "+curTool.label+(fileId?" (file ID "+fileId+")":"")+". Re-quote before generating — any checkpoint change requires a fresh quote.";
+  }
+  throw new Error("Type "+JSON.stringify(model.type)+" cannot be used here — only Checkpoints, LoRAs and Embeddings map onto a mode.");
+}
+
+/* ---- Task control: cancel + list (0 credits, idempotent cancel) ---- */
+function buildCancelPayload(taskId){
+  const tid = String(taskId||"").trim();
+  if(!tid || !/^\d+$/.test(tid)) throw new Error("Task ID must be a positive integer string.");
+  return {taskId: tid};
+}
+function buildListTasksPayload(o){
+  const out = {};
+  const limit = o.limit==null ? 20 : o.limit;
+  if(!Number.isInteger(limit) || limit<1 || limit>50) throw new Error("Task list limit must be 1–50 (got "+limit+").");
+  out.limit = limit;
+  if(o.cursor!=null && String(o.cursor).trim()!==""){
+    const c = String(o.cursor).trim();
+    if(!/^\d+$/.test(c)) throw new Error("Task list cursor must be a positive integer string.");
+    out.cursor = c;
+  }
+  if(o.status!=null && String(o.status).trim()!==""){
+    const st = String(o.status).trim().toUpperCase();
+    if(!TASK_STATUSES.includes(st)) throw new Error("Unsupported task status "+JSON.stringify(o.status)+".");
+    out.status = st;
+  }
+  if(o.toolName!=null && String(o.toolName).trim()!=="") out.toolName = String(o.toolName).trim();
+  return out;
+}
+async function cancelTask(taskId){
+  const d = await ta("task/cancel", buildCancelPayload(taskId));
+  return {taskId: String(d.taskId||taskId), status: String(d.status||""), alreadyCanceled: !!d.alreadyCanceled, creditsRefunded: !!d.creditsRefunded};
+}
+let taskListCursor = "";
+async function loadTaskList(append){
+  const status = $("taskStatusFilter").value || "";
+  const toolName = $("taskToolFilter").value || "";
+  const d = await ta("task/list", buildListTasksPayload({limit:20, cursor: append ? taskListCursor : undefined, status: status||undefined, toolName: toolName||undefined}));
+  taskListCursor = d.nextCursor || "";
+  const list = $("taskList");
+  if(!append) list.innerHTML = "";
+  const tasks = d.tasks || [];
+  if(!tasks.length && !append){ list.innerHTML = "<p class='note'>No tasks found for this filter.</p>"; }
+  for(const t of tasks){
+    const row = el("div", "row");
+    row.style.cssText = "border-bottom:1px solid var(--border);padding:6px 0";
+    const label = el("span", null, (t.toolName||t.tool||"")+" · "+(t.status||"")+" · "+(t.credits!=null?fmtCredits(t.credits)+" credits · ":"")+"task "+(t.taskId||t.id||""));
+    label.style.flex = "2";
+    const view = el("button", null, "Details"); view.type = "button";
+    view.onclick = ()=>{ void loadTaskDetail(String(t.taskId||t.id||"")); };
+    const cancel = el("button", "danger", "Cancel"); cancel.type = "button";
+    const cancellable = ["WAITING","QUEUE_WAIT","PARSING","START","PROCESSING"].includes(String(t.status||"").toUpperCase());
+    cancel.disabled = !cancellable;
+    cancel.onclick = async ()=>{
+      try{
+        const r = await cancelTask(String(t.taskId||t.id||""));
+        setStatus("Task "+r.taskId+" canceled"+(r.alreadyCanceled?" (was already canceled)":"")+(r.creditsRefunded?" — credits refunded.":"."), "ok");
+        void loadTaskList(false);
+      }catch(e){ setStatus("Cancel failed: "+esc(e.message), "err"); }
+    };
+    row.appendChild(label); row.appendChild(view); row.appendChild(cancel);
+    list.appendChild(row);
+  }
+  $("taskListNext").style.display = d.hasMore ? "" : "none";
+}
+function parseTaskOutputs(task){
+  const outs = Array.isArray(task.outputs) ? task.outputs : [];
+  return outs.map(o=>{
+    if(typeof o==="string") return {url:o, seed:null, width:null, height:null, mimeType:null, moderationStatus:null};
+    return {url: typeof o.value==="string" ? o.value : "", seed: o.seed??null, width: o.width??null, height: o.height??null, mimeType: o.mimeType??null, moderationStatus: o.moderationStatus??null};
+  });
+}
+function moderationLabel(status){
+  if(status==="REVIEWING") return "Under review";
+  if(status==="BLOCKED") return "Blocked";
+  return null;
+}
+function formatTaskTime(ms){
+  if(ms==null || ms==="") return "—";
+  const n = Number(ms);
+  if(!Number.isFinite(n)) return String(ms);
+  return new Date(n).toLocaleString();
+}
+function renderTaskDetail(task){
+  const box = $("taskDetail"); if(!box) return;
+  const outs = parseTaskOutputs(task);
+  const fail = task.failCode || task.failMessage ? "<p class='err'>"+esc([task.failCode, task.failSubCode, task.failMessage].filter(Boolean).join(" — "))+"</p>" : "";
+  box.innerHTML = "<div class='card'><h2>Task "+esc(String(task.taskId||task.id||""))+"</h2>"
+    + "<p class='note'>Status "+esc(String(task.status||""))+" · tool "+esc(String(task.toolName||task.tool||""))
+    + " · credits charged "+esc(task.credits!=null?fmtCredits(task.credits):"—")
+    + "<br>Created "+esc(formatTaskTime(task.createdAt))+" · finished "+esc(formatTaskTime(task.finishedAt))+"</p>"
+    + fail
+    + (outs.length ? "<ul class='note'>"+outs.map((o,i)=>{
+        const label = moderationLabel(o.moderationStatus);
+        return "<li>Output "+(i+1)+": "+(o.seed!=null?"seed "+esc(String(o.seed))+" · ":"")+(o.width&&o.height?o.width+"×"+o.height+" · ":"")+(o.mimeType?esc(o.mimeType)+" · ":"")+(o.moderationStatus?esc(o.moderationStatus):"")
+          + (label ? " — <b>"+label+"</b> (no download link while "+label.toLowerCase()+")" : (o.url ? " — <a href='"+esc(o.url)+"' target='_blank' rel='noopener'>download</a>" : ""))+"</li>";
+      }).join("")+"</ul>" : "<p class='note'>No outputs.</p>")
+    + "</div>";
+}
+async function loadTaskDetail(taskId){
+  const q = await ta("task/query", {taskIds:[taskId]});
+  const tasks = q.tasks || q.data || q;
+  const list = Array.isArray(tasks) ? tasks : [tasks];
+  const task = list[0] || {};
+  renderTaskDetail(task);
+  return task;
+}
+
+/* ---- view tabs: Workspace / Models / Gallery ---- */
+function showView(view){
+  const main = document.querySelector("main");
+  const models = $("modelsSec");
+  const tabs = {workspace:$("viewTabWorkspace"), models:$("viewTabModels"), gallery:$("viewTabGallery")};
+  for(const k of Object.keys(tabs)) tabs[k].classList.toggle("sel", k===view);
+  if(view==="models"){ if(main) main.style.display = "none"; if(models) models.style.display = ""; }
+  else{
+    if(main) main.style.display = "";
+    if(models) models.style.display = "none";
+    if(view==="gallery"){ const g = $("gallerySec"); if(g && g.scrollIntoView) g.scrollIntoView({behavior:"smooth"}); }
+    else if(typeof window!=="undefined" && window.scrollTo){ window.scrollTo({top:0}); }
+  }
+}
+
 /* ---- quote / run / poll ---- */
 function setStatus(html, cls){ const s=$("status"); s.className = cls||""; s.innerHTML = html||""; }
 function fmtCredits(n){ return Number(n).toLocaleString("en-US",{maximumFractionDigits:2}); }
 async function doQuote(){
   setStatus(""); pendingQuote = null; $("quoteBox").className=""; $("quoteBox").innerHTML="";
-  let inputs; try{ inputs = buildInputs(); }catch(e){ setStatus(esc(e.message),"err"); return; }
+  let inputs; try{ await validateInpaintRefs(); inputs = buildInputs(); }catch(e){ setStatus(esc(e.message),"err"); return; }
   setStatus("Uploading references &amp; quoting…");
   try{
     const uploaded = {};
@@ -1018,12 +1488,40 @@ async function doQuote(){
 async function runJob(resolvedInputs, confirmation){
   setStatus("Submitting…");
   $("genBtn").disabled = true;
+  let currentTaskId = "";
+  const renderJobBox = (task, cancellable)=>{
+    const box = $("jobBox"); if(!box) return;
+    if(!task){ box.innerHTML = ""; return; }
+    const outs = parseTaskOutputs(task);
+    const fail = (task.status==="EXCEPTION" || task.status==="CANCELED") && (task.failCode || task.failMessage)
+      ? "<p class='err'>"+esc([task.failCode, task.failSubCode, task.failMessage].filter(Boolean).join(" — "))+"</p>" : "";
+    box.innerHTML = "<div class='card'><h2>Job "+esc(currentTaskId)+"</h2>"
+      + "<p class='note'>Status "+esc(String(task.status||""))+" · tool "+esc(curTool.label)
+      + " · credits charged "+esc(task.credits!=null?fmtCredits(task.credits):"—")
+      + "<br>Created "+esc(formatTaskTime(task.createdAt))+" · finished "+esc(formatTaskTime(task.finishedAt))+"</p>"
+      + fail
+      + (outs.length ? "<ul class='note'>"+outs.map((o,i)=>{
+          const label = moderationLabel(o.moderationStatus);
+          return "<li>Output "+(i+1)+": "+(o.seed!=null?"seed "+esc(String(o.seed))+" · ":"")+(o.width&&o.height?o.width+"×"+o.height+" · ":"")+(o.mimeType?esc(o.mimeType)+" · ":"")+(o.moderationStatus?esc(o.moderationStatus):"")
+            + (label ? " — <b>"+label+"</b> (no download link)" : "")+"</li>";
+        }).join("")+"</ul>" : "")
+      + (cancellable ? "<button type='button' class='danger' id='cancelJobBtn'>Cancel task</button>" : "")
+      + "</div>";
+    const cb = $("cancelJobBtn");
+    if(cb) cb.onclick = async ()=>{
+      try{
+        const r = await cancelTask(currentTaskId);
+        setStatus("Task "+r.taskId+" canceled"+(r.alreadyCanceled?" (was already canceled)":"")+(r.creditsRefunded?" — credits refunded.":"."), "ok");
+      }catch(e){ setStatus("Cancel failed: "+esc(e.message), "err"); }
+    };
+  };
   try{
     const body = {toolName: curTool.name, inputs: resolvedInputs};
     if(confirmation) body.confirmedQuote = confirmation;
     const d = await ta("task", body);
     const taskId = String(d.taskId || (d.task||{}).id || "");
     if(!taskId) throw new Error("Submit returned no taskId.");
+    currentTaskId = taskId;
     setStatus("Task <code>"+esc(taskId)+"</code> submitted — polling…");
     const deadline = Date.now() + 25*60*1000;
     let task = null;
@@ -1035,21 +1533,33 @@ async function runJob(resolvedInputs, confirmation){
       task = list[0]||{};
       const status = String(task.status||"");
       setStatus("Task <code>"+esc(taskId)+"</code> — "+esc(status)+"…");
-      if(status==="FINISH") break;
-      if(status==="EXCEPTION"||status==="CANCELED") throw new Error("Task "+status+": "+(task.error||task.message||"failed"));
+      const cancellable = ["WAITING","QUEUE_WAIT","PARSING","START","PROCESSING"].includes(status);
+      renderJobBox(task, cancellable);
+      if(status==="FINISH"){
+        const reviewing = parseTaskOutputs(task).some(o=>o.moderationStatus==="REVIEWING");
+        if(!reviewing) break;
+        setStatus("Task <code>"+esc(taskId)+"</code> — FINISH, waiting for moderation review…");
+        if(Date.now()>deadline) break;
+        continue;
+      }
+      if(status==="EXCEPTION"||status==="CANCELED") throw new Error("Task "+status+": "+(task.failMessage||task.failCode||task.error||task.message||"failed"));
       if(Date.now()>deadline) throw new Error("Task still "+(status||"pending")+" after 25 minutes — check it on tensor.art (task "+taskId+").");
     }
-    let urls = collectOutputUrls(task.outputs, []);
+    const outs = parseTaskOutputs(task);
+    let urls = outs.map(o=>o.url).filter(u=>u && u.startsWith("http") && !u.includes("snapshot") && !u.includes("thumbnail"));
+    if(!urls.length) urls = collectOutputUrls(task.outputs, []);
     if(!urls.length) urls = collectOutputUrls(task, []);
-    urls = [...new Set(urls)].filter(u=>!u.includes("snapshot")&&!u.includes("thumbnail"));
+    urls = [...new Set(urls)];
     if(!urls.length) throw new Error("Task finished but no output URL was returned.");
-    const made = urls.map((u,i)=>({id: Date.now()+"-"+i, url:u, kind: curTool.kind, tool: curTool.name, label: curTool.label, prompt: form.prompt, negative: form.negative, taskId, site: curSite, credits: pendingQuote?pendingQuote.credits:curTool.cost, created: new Date().toISOString(), starred:false, width: form.width, height: form.height, local:false}));
+    const made = urls.map((u,i)=>{
+      const meta = outs.find(o=>o.url===u) || {};
+      return {id: Date.now()+"-"+i, url:u, kind: curTool.kind, tool: curTool.name, label: curTool.label, prompt: form.prompt, negative: form.negative, taskId, site: curSite, credits: (task && task.credits!=null) ? task.credits : (pendingQuote?pendingQuote.credits:curTool.cost), created: new Date().toISOString(), starred:false, width: meta.width||form.width, height: meta.height||form.height, local:false, seed: meta.seed??null, mimeType: meta.mimeType||null, moderationStatus: meta.moderationStatus||null, failCode: task.failCode||null, failMessage: task.failMessage||null, createdAt: task.createdAt||null, finishedAt: task.finishedAt||null};
+    });
     gallery.unshift(...made);
     let stored = 0;
-    for(const item of made){ if(await storeLocally(item)) stored++; }
+    for(const item of made){ if(item.moderationStatus==="REVIEWING" || item.moderationStatus==="BLOCKED") continue; if(await storeLocally(item)) stored++; }
     saveGallery(); renderGallery();
-    // Generation finished: re-check this site's balance (0 credits) so
-    // the pill reflects what was spent. Best-effort — never fails the run.
+    renderJobBox(task, false);
     void checkBalance(curSite, {silent:true});
     setStatus("Done — "+made.length+" output"+(made.length>1?"s":"")+" saved to the gallery"+(stored?(" ("+stored+" stored locally)"):"")+".","ok");
   }catch(e){ setStatus("Failed: "+esc(e.message),"err"); }
@@ -1058,7 +1568,7 @@ async function runJob(resolvedInputs, confirmation){
 async function onGenerate(){
   setStatus(""); 
   if(curTool.quote){ await doQuote(); return; }
-  let inputs; try{ inputs = buildInputs(); }catch(e){ setStatus(esc(e.message),"err"); return; }
+  let inputs; try{ await validateInpaintRefs(); inputs = buildInputs(); }catch(e){ setStatus(esc(e.message),"err"); return; }
   setStatus("Uploading references…");
   try{
     const uploaded = {};
@@ -1085,13 +1595,172 @@ function selectInput(key, values, def){
   s.onchange = ()=>{ form[key]=s.value; saveForm(); if(key==="mode"||key==="resolution") renderSettings(); };
   return s;
 }
+/* Advanced community controls (v1.3) — T2I & I2I only. Values are edited
+   in place; structural buttons re-render. Nothing is silently clamped:
+   out-of-range values throw named errors in buildInputs / the quote. */
+function renderAdvanced(box){
+  const t = curTool;
+  const wrap = el("div", "adv");
+  wrap.appendChild(el("h3", null, "Advanced controls (community T2I/I2I)"));
+  const numField = (label, get, set, min, max, step)=>{
+    const i = el("input"); i.type = "number"; i.value = get() ?? ""; if(min!=null) i.min = min; if(max!=null) i.max = max; if(step) i.step = step;
+    i.oninput = ()=>{ set(Number(i.value)); saveForm(); };
+    wrap.appendChild(field(label, i));
+  };
+  const txtField = (label, get, set, ph)=>{
+    const i = el("input"); i.type = "text"; i.value = get() || ""; if(ph) i.placeholder = ph;
+    i.oninput = ()=>{ set(i.value); saveForm(); };
+    wrap.appendChild(field(label, i));
+  };
+  numField("Clip skip (1–12, UNet only)", ()=>form.clipSkip, v=>{ form.clipSkip = v; }, 1, 12, 1);
+  wrap.appendChild(el("div", "note", "DiT families reject clipSkip > 1 — the quote enforces it, it is never silently dropped to 1."));
+  txtField("SD VAE (family-whitelisted VAE string, blank = default)", ()=>form.sdVae, v=>{ form.sdVae = v; }, "e.g. vae-ft-mse-840000-ema-pruned");
+  wrap.appendChild(el("div", "note", "Invalid VAEs or DiT / PonyV7 are rejected by the quote with HTTP 400."));
+  // Embeddings (0–6)
+  wrap.appendChild(el("label", null, "Embeddings (0–6, UNet only)"));
+  form.embeddings.forEach((e, i)=>{
+    const row = el("div", "lora");
+    const id = el("input"); id.type = "text"; id.placeholder = "Embedding version ID (digits)"; id.value = e.modelId || "";
+    id.oninput = ()=>{ e.modelId = id.value; saveForm(); };
+    const fid = el("input"); fid.type = "text"; fid.placeholder = "File ID (optional)"; fid.value = e.modelFileId || ""; fid.style.maxWidth = "140px";
+    fid.oninput = ()=>{ e.modelFileId = fid.value; saveForm(); };
+    const rm = el("button", null, "✕"); rm.type = "button"; rm.onclick = ()=>{ form.embeddings.splice(i, 1); saveForm(); renderSettings(); };
+    row.appendChild(id); row.appendChild(fid); row.appendChild(rm); wrap.appendChild(row);
+  });
+  const addEmb = el("button", null, "+ Add embedding"); addEmb.type = "button";
+  addEmb.onclick = ()=>{ if(form.embeddings.length >= 6){ alert("Max 6 embeddings."); return; } form.embeddings.push({modelId:""}); saveForm(); renderSettings(); };
+  wrap.appendChild(addEmb);
+  // Hires.fix (T2I only)
+  if(t.name === "community_text2image"){
+    const hb = el("div"); hb.style.marginTop = "10px";
+    hb.appendChild(el("label", null, "Hires.fix (T2I only)"));
+    if(!form.hiresFix){
+      const on = el("button", null, "Enable hires.fix"); on.type = "button";
+      on.onclick = ()=>{ form.hiresFix = {upscaler:"4x-UltraSharp", scale:2, secondPassSteps:20, denoisingStrength:0.5}; saveForm(); renderSettings(); };
+      hb.appendChild(on);
+    } else {
+      const hf = form.hiresFix;
+      const up = el("input"); up.type = "text"; up.value = hf.upscaler || ""; up.placeholder = "Upscaler, e.g. 4x-UltraSharp";
+      up.oninput = ()=>{ hf.upscaler = up.value; saveForm(); };
+      hb.appendChild(field("Upscaler", up));
+      const g = el("div", "grid2");
+      const mkNum = (label, key, min, max, step)=>{ const i = el("input"); i.type = "number"; i.value = hf[key]; i.min = min; i.max = max; i.step = step; i.oninput = ()=>{ hf[key] = Number(i.value); saveForm(); }; g.appendChild(field(label, i)); };
+      mkNum("Scale (1–4)", "scale", 1, 4, 0.5);
+      mkNum("Second-pass steps (1–60)", "secondPassSteps", 1, 60, 1);
+      mkNum("Denoising (0.1–1.0)", "denoisingStrength", 0.1, 1, 0.05);
+      hb.appendChild(g);
+      const off = el("button", null, "Disable hires.fix"); off.type = "button";
+      off.onclick = ()=>{ form.hiresFix = null; saveForm(); renderSettings(); };
+      hb.appendChild(off);
+    }
+    hb.appendChild(el("div", "note", "Adds upscale credits, included in the quote. Allowed on UNet + FLUX.1 / FLUX.2 / KREA_2 / Qwen-Image."));
+    wrap.appendChild(hb);
+  }
+  // ADetailer (1–2 passes)
+  const ab = el("div"); ab.style.marginTop = "10px";
+  ab.appendChild(el("label", null, "ADetailer (1–2 passes, T2I & I2I)"));
+  form.adetailer.forEach((p, i)=>{
+    const pb = el("div", "adv");
+    pb.appendChild(el("b", null, "Pass " + (i + 1)));
+    const mkTxt = (label, key, ph)=>{ const inp = el("input"); inp.type = "text"; inp.value = p[key] || ""; if(ph) inp.placeholder = ph; inp.oninput = ()=>{ p[key] = inp.value; saveForm(); }; pb.appendChild(field(label, inp)); };
+    const mkNum = (label, key, min, max, step)=>{ const inp = el("input"); inp.type = "number"; inp.value = p[key] ?? ""; if(min != null) inp.min = min; if(max != null) inp.max = max; if(step) inp.step = step; inp.oninput = ()=>{ p[key] = inp.value === "" ? undefined : Number(inp.value); saveForm(); }; pb.appendChild(field(label, inp)); };
+    mkTxt("Model (detector)", "model", "e.g. face_yolov8n");
+    mkTxt("Prompt (optional)", "prompt", "");
+    mkTxt("Negative prompt (optional)", "negativePrompt", "");
+    const g = el("div", "grid2");
+    const gNum = (label, key, min, max, step)=>{ const inp = el("input"); inp.type = "number"; inp.value = p[key] ?? ""; if(min != null) inp.min = min; if(max != null) inp.max = max; if(step) inp.step = step; inp.oninput = ()=>{ p[key] = inp.value === "" ? undefined : Number(inp.value); saveForm(); }; g.appendChild(field(label, inp)); };
+    gNum("Confidence (0–1)", "confidence", 0, 1, 0.05);
+    gNum("Denoising (0.1–1.0)", "denoisingStrength", 0.1, 1, 0.05);
+    gNum("Steps (1–60)", "steps", 1, 60, 1);
+    gNum("CFG scale", "cfgScale", 0, 20, 0.5);
+    pb.appendChild(g);
+    pb.appendChild(el("label", null, "Pass LoRAs"));
+    (p.loras || []).forEach((l, j)=>{
+      const row = el("div", "lora");
+      const id = el("input"); id.type = "text"; id.placeholder = "LoRA version ID (digits)"; id.value = l.modelId || "";
+      id.oninput = ()=>{ l.modelId = id.value; saveForm(); };
+      const w = el("input"); w.type = "number"; w.min = -2; w.max = 2; w.step = 0.1; w.value = l.weight ?? 0.8; w.style.maxWidth = "90px";
+      w.oninput = ()=>{ l.weight = Number(w.value); saveForm(); };
+      const rm = el("button", null, "✕"); rm.type = "button"; rm.onclick = ()=>{ p.loras.splice(j, 1); saveForm(); renderSettings(); };
+      row.appendChild(id); row.appendChild(w); row.appendChild(rm); pb.appendChild(row);
+    });
+    const addL = el("button", null, "+ Add pass LoRA"); addL.type = "button";
+    addL.onclick = ()=>{ p.loras = p.loras || []; p.loras.push({modelId:"", weight:0.8}); saveForm(); renderSettings(); };
+    pb.appendChild(addL);
+    const rmP = el("button", "danger", "Remove pass"); rmP.type = "button"; rmP.style.marginTop = "6px";
+    rmP.onclick = ()=>{ form.adetailer.splice(i, 1); saveForm(); renderSettings(); };
+    pb.appendChild(rmP);
+    ab.appendChild(pb);
+  });
+  const addA = el("button", null, "+ Add adetailer pass"); addA.type = "button";
+  addA.onclick = ()=>{ if(form.adetailer.length >= 2){ alert("Max 2 adetailer passes."); return; } form.adetailer.push({model:""}); saveForm(); renderSettings(); };
+  ab.appendChild(addA);
+  ab.appendChild(el("div", "note", "Banned on Z-Image / Anima / Qwen-Image-2.1 / MOSS-Image / FLUX.3 / MiniMax-H3-Image — the quote rejects it there. On T2I, steps and cfgScale inherit the main settings; explicit overrides are rejected by the quote. On KREA_2, denoisingStrength ≤ 0.25 is enforced."));
+  wrap.appendChild(ab);
+  // ControlNets
+  const cb = el("div"); cb.style.marginTop = "10px";
+  cb.appendChild(el("label", null, "ControlNets (T2I & I2I)"));
+  form.controlnets.forEach((cn, i)=>{
+    const nb = el("div", "adv");
+    nb.appendChild(el("b", null, "ControlNet " + (i + 1)));
+    const sel = el("select");
+    const opt0 = el("option", null, refs.length ? "— pick a reference image —" : "— attach a reference image below first —");
+    opt0.value = ""; sel.appendChild(opt0);
+    refs.forEach((r, ri)=>{ const o = el("option", null, "#" + (ri + 1) + " " + (r.name || "image")); o.value = String(ri); sel.appendChild(o); });
+    sel.value = cn.refIndex != null ? String(cn.refIndex) : "";
+    sel.onchange = ()=>{ cn.refIndex = sel.value === "" ? null : Number(sel.value); saveForm(); };
+    nb.appendChild(field("Input image (attached reference)", sel));
+    const mkTxt = (label, key, ph)=>{ const inp = el("input"); inp.type = "text"; inp.value = cn[key] || ""; if(ph) inp.placeholder = ph; inp.oninput = ()=>{ cn[key] = inp.value; saveForm(); }; nb.appendChild(field(label, inp)); };
+    mkTxt("Model", "model", "ControlNet model name");
+    mkTxt("Module (preprocessor)", "module", "e.g. canny, depth, openpose");
+    const g = el("div", "grid2");
+    const gNum = (label, key, min, max, step)=>{ const inp = el("input"); inp.type = "number"; inp.value = cn[key] ?? ""; if(min != null) inp.min = min; if(max != null) inp.max = max; if(step) inp.step = step; inp.oninput = ()=>{ cn[key] = Number(inp.value); saveForm(); }; g.appendChild(field(label, inp)); };
+    gNum("Weight (0–2)", "weight", 0, 2, 0.1);
+    gNum("Guidance start (0–1)", "guidanceStart", 0, 1, 0.05);
+    gNum("Guidance end (0–1)", "guidanceEnd", 0, 1, 0.05);
+    nb.appendChild(g);
+    const cm = el("select");
+    ["Balanced", "My prompt is more important", "ControlNet is more important"].forEach(v=>{ const o = el("option", null, v); o.value = v; cm.appendChild(o); });
+    cm.value = cn.controlMode || "Balanced";
+    cm.onchange = ()=>{ cn.controlMode = cm.value; saveForm(); };
+    nb.appendChild(field("Control mode", cm));
+    const pp = el("input"); pp.type = "checkbox"; pp.checked = cn.pixelPerfect !== false;
+    pp.onchange = ()=>{ cn.pixelPerfect = pp.checked; saveForm(); };
+    const ppl = el("label", null, "Pixel perfect"); ppl.appendChild(pp); nb.appendChild(ppl);
+    const rm = el("button", "danger", "Remove controlnet"); rm.type = "button"; rm.style.marginTop = "6px";
+    rm.onclick = ()=>{ form.controlnets.splice(i, 1); saveForm(); renderSettings(); };
+    nb.appendChild(rm);
+    cb.appendChild(nb);
+  });
+  const addC = el("button", null, "+ Add controlnet"); addC.type = "button";
+  addC.onclick = ()=>{ form.controlnets.push({refIndex: refs.length ? 0 : null, model:"", module:"", weight:1, guidanceStart:0, guidanceEnd:1, controlMode:"Balanced", pixelPerfect:true}); saveForm(); renderSettings(); };
+  cb.appendChild(addC);
+  cb.appendChild(el("div", "note", "The picked reference is sent as an input reference (resolved to its uploaded URL like any other image input) — no URL is invented. Unsupported on FLUX_2*, PonyV7, Anima, MOSS-Image, FLUX.3."));
+  const attach = el("input"); attach.type = "file"; attach.accept = IMG_ACCEPT; attach.multiple = true;
+  attach.onchange = (e)=>{
+    for(const f of [...e.target.files]){
+      refs.push({file:f, name:f.name, type:f.type || "application/octet-stream", previewUrl: URL.createObjectURL(f)});
+    }
+    e.target.value = ""; renderRefs(); renderSettings();
+  };
+  cb.appendChild(field("Attach controlnet reference image(s)", attach));
+  wrap.appendChild(cb);
+  box.appendChild(wrap);
+}
+
 function renderSettings(){
   const box = $("settings"); box.innerHTML = "";
   const t = curTool;
   const add = (label, node) => box.appendChild(field(label, node));
   if(t.variant==="community"){
     add("Checkpoint version ID (64-bit, digits only)", textInput("checkpointId","64-bit version ID, digits only"));
+    add("Checkpoint file ID (optional — required when the model needs an explicit file)", textInput("checkpointModelFileId","64-bit file ID, digits only"));
+    box.appendChild(el("div","note","Changing the checkpoint or file ID needs a fresh quote before generating."));
     add("Checkpoint name (for display only)", textInput("checkpointName",""));
+  }
+  if(t.variant==="community" && (t.name==="community_text2image" || t.name==="community_img2img" || t.name==="community_inpaint")){
+    add("Aspect ratio (auto = explicit Width/Height below)", selectInput("aspect", COMMUNITY_ASPECTS, "auto"));
+    add("Count (1–4; entitlement 2 non-VIP / 4 VIP — the quote enforces single-image caps on Qwen-Image-2.1 / FLUX.3-Image-Klein / USO / HunyuanImage2_1)", numInput("count",1,4,1));
   }
   if(t.variant==="presetWH" || (t.variant==="community" && t.name!=="community_image_edit")){
     const wh = el("div","grid2");
@@ -1124,13 +1793,20 @@ function renderSettings(){
     add("Seed (empty = random)", textInput("seed",""));
   }
   if(t.name==="community_image_edit"){
+    add("Aspect ratio (explicit non-auto ratios are FLUX.2 Klein only — Qwen / FLUX.3 keep Image 1 aspect via auto + resolution)", selectInput("aspect", COMMUNITY_ASPECTS, "auto"));
+    add("Count (1–4; single-image caps on Qwen-Image-2.1 / FLUX.3-Image-Klein — the quote enforces)", numInput("count",1,4,1));
     const g = el("div","grid2");
     g.appendChild(field("Sampler", selectInput("sampler", DIT, "euler")));
     g.appendChild(field("Scheduler", selectInput("scheduler", SCHED, "simple")));
     box.appendChild(g);
-    box.appendChild(el("div","note","FLUX.3-Image-Klein checkpoints lock sampler euler / scheduler simple — the quote rejects other values."));
+    box.appendChild(el("div","note","FLUX.3-Image-Klein checkpoints lock sampler euler / scheduler simple — the quote rejects other values. FLUX.2 Klein 4B/9B Distilled/Base takes 1–3 unique images, fixed denoise=1 (Distilled: 4 steps / CFG 1 / no negative; Base: 20 steps / CFG 3.5) — the quote enforces the family rules."));
   }
   if(t.variant==="community" && t.name==="community_img2img") add("Denoise strength (0.1–1.0)", numInput("denoise",0.1,1,0.05));
+  if(t.name==="community_inpaint"){
+    add("Denoise strength (0.1–1.0)", numInput("denoise",0.1,1,0.05));
+    add("Mask blur (0–64; 0 is MOSS-Image only, rejected on Qwen-Image-2.1; default 4)", numInput("maskBlur",0,64,1));
+    box.appendChild(el("div","note","Attach exactly 2 files: source first, mask second. The mask is checked in this browser before quoting: opaque grayscale PNG, exact source dimensions (EXIF-oriented), ≤2048px. FLUX.2, FLUX.3-Image-Klein and MiniMax-H3-Image checkpoints are rejected by the quote."));
+  }
   if(t.variant==="extend"){
     const g = el("div","grid2");
     g.appendChild(field("Extend left (px)", textInput("extendLeft","256")));
@@ -1165,9 +1841,20 @@ function renderSettings(){
     g2.appendChild(field("Aspect ratio", selectInput("aspect", ["16:9","9:16","2:3","3:4","1:1","4:3","3:2","21:9"], "16:9")));
     g2.appendChild(field("Duration (s)", selectInput("duration", ["4","5","6","7","8","9","10","11","12","13","14","15"], "5")));
     box.appendChild(g2);
-    if(h3Adjustable()) add("Steps (NORMAL 480p/768p, 1–25)", numInput("steps",1,25,1));
+    if(h3Adjustable()){
+      add("Steps (NORMAL 480p/768p, 1–25)", numInput("steps",1,25,1));
+      const g3 = el("div","grid2");
+      g3.appendChild(field("Sampler (Standard only)", selectInput("sampler", H3_SAMPLERS, "res_multistep")));
+      g3.appendChild(field("Scheduler (Standard only)", selectInput("scheduler", H3_SCHEDULERS, "simple")));
+      box.appendChild(g3);
+      add("Custom checkpoint version ID (Standard NORMAL 480p/768p only — 64-bit, digits only)", textInput("checkpointId","64-bit version ID, digits only"));
+      add("Checkpoint file ID (optional, Standard only)", textInput("checkpointModelFileId","64-bit file ID, digits only"));
+    }
     else add("Steps", (()=>{ const d = el("div","note","Fixed: "+h3Steps()+" ("+(form.resolution==="1080p"?"1080p":form.mode)+")"); return d; })());
+    if(!h3Adjustable()) box.appendChild(el("div","note","Fixed recipe ("+(form.resolution==="1080p"?"1080p":form.mode)+"): sampler, scheduler and custom checkpoints are locked to the official model — switch to NORMAL 480p/768p to adjust them."));
   }
+  // Advanced community controls (v1.3) — T2I & I2I only.
+  if(t.variant==="community" && (t.name==="community_text2image" || t.name==="community_img2img")) renderAdvanced(box);
   // LoRAs
   const maxL = t.kind==="video" ? MAX_LORAS_VIDEO : MAX_LORAS_IMAGE;
   const lh = el("div"); lh.appendChild(el("label",null,"LoRAs (up to "+maxL+" — non-Pro API allows 3; quoting 4–6 may be rejected, drop to 3 if so)"));
@@ -1189,13 +1876,13 @@ function renderSettings(){
   if(!showNeg) form.negative = "";
   // prompt visibility
   $("prompt").style.display = ["refOnly","wallpaper"].includes(t.variant) ? "none" : "";
-  $("prompt").previousElementSibling.style.display = ["refOnly","wallpaper"].includes(t.variant) ? "none" : "";
+  const plab = $("prompt").previousElementSibling; if(plab) plab.style.display = ["refOnly","wallpaper"].includes(t.variant) ? "none" : "";
 }
 function renderRefs(){
   const wrap = $("refWrap");
-  if(!curTool.refs){ wrap.style.display="none"; return; }
+  if(!curTool.refs && !refs.length){ wrap.style.display="none"; return; }
   wrap.style.display="";
-  $("refHint").textContent = "— "+curTool.refs.label+": "+curTool.refs.min+"–"+curTool.refs.max+((curTool.variant==="qwenEdit"||curTool.name==="community_image_edit")?" (use <image1>, <image2>… in the prompt)":"")+(curTool.name==="reference2video_minimax_h3"?" (use <Picture N>, <Video N>, <Audio N>)":"");
+  $("refHint").textContent = curTool.refs ? "— "+curTool.refs.label+": "+curTool.refs.min+"–"+curTool.refs.max+((curTool.variant==="qwenEdit"||curTool.name==="community_image_edit")?" (use <image1>, <image2>… in the prompt)":"")+(curTool.name==="reference2video_minimax_h3"?" (use <Picture N>, <Video N>, <Audio N>)":"")+(curTool.name==="community_inpaint"?" (1 = source, 2 = mask)":"") : "— controlnet reference images (not sent as inputs except via a controlnet row)";
   const list = $("refList"); list.innerHTML="";
   refs.forEach((r,i)=>{
     const d = el("div","ref");
@@ -1222,6 +1909,9 @@ function applyToolDefaults(t){
   if(t.defaults) for(const k of Object.keys(t.defaults)) form[k]=t.defaults[k];
   if(t.variant==="h3"){ form.resolution = t.defaults?.resolution||"768p"; form.aspect = t.defaults?.aspect||"16:9"; form.duration = t.defaults?.duration||"5"; form.steps = t.defaults?.steps??15; form.mode = t.defaults?.mode||"NORMAL"; }
   if(t.variant==="community"){ form.width = t.defaults?.width??1024; form.height = t.defaults?.height??1024; }
+  // Edit / inpaint default to aspect auto (Image 1 aspect / explicit W×H);
+  // explicit ratios are FLUX.2 Klein-only on edit, and replace W×H on inpaint.
+  if(t.name==="community_image_edit" || t.name==="community_inpaint") form.aspect = "auto";
   saveForm();
 }
 function renderTools(){
@@ -1255,7 +1945,7 @@ async function renderGallery(){
     thumb.onclick = ()=> openViewer(item);
     d.appendChild(thumb);
     const meta = el("div","meta");
-    meta.appendChild(el("p",null,(item.starred?"★ ":"")+item.label+(item.local?" · stored locally":"")+" · "+(item.credits!=null?fmtCredits(item.credits)+" credits · ":"")+new Date(item.created).toLocaleDateString()));
+    meta.appendChild(el("p",null,(item.starred?"★ ":"")+item.label+(item.local?" · stored locally":"")+" · "+(item.credits!=null?fmtCredits(item.credits)+" credits · ":"")+new Date(item.created).toLocaleDateString()+(item.moderationStatus?" · "+item.moderationStatus:"")+(item.seed!=null?" · seed "+item.seed:"")));
     const pp = el("p",null,item.prompt||""); pp.title = item.prompt||""; meta.appendChild(pp);
     const acts = el("div","acts");
     const mk = (label, fn)=>{ const b=el("button",null,label); b.type="button"; b.onclick=fn; acts.appendChild(b); };
@@ -1263,7 +1953,12 @@ async function renderGallery(){
     mk("View", ()=>openViewer(item));
     mk("Remix", ()=>{ remix(item); });
     mk("Copy prompt", async ()=>{ try{ await navigator.clipboard.writeText(item.prompt||""); setStatus("Prompt copied.","ok"); }catch(e){ setStatus("Copy failed: "+e.message,"err"); } });
-    mk("Download", ()=>downloadItem(item));
+    // REVIEWING / BLOCKED outputs have an empty URL — never render a download link for them.
+    if(item.moderationStatus==="REVIEWING" || item.moderationStatus==="BLOCKED"){
+      const b = el("button", null, item.moderationStatus==="REVIEWING" ? "Under review" : "Blocked");
+      b.type = "button"; b.disabled = true; acts.appendChild(b);
+    }
+    else mk("Download", ()=>downloadItem(item));
     mk("Delete", ()=>{ gallery = gallery.filter(x=>x!==item); if(item.local) idbDelete(item.id).catch(()=>{}); if(blobUrls[item.id]){ URL.revokeObjectURL(blobUrls[item.id]); delete blobUrls[item.id]; } saveGallery(); renderGallery(); });
     meta.appendChild(acts); d.appendChild(meta); g.appendChild(d);
   }
@@ -1368,7 +2063,7 @@ function init(){
   $("resetBtn").onclick = ()=>{ form = {...DEFAULT_FORM, loras:[]}; $("prompt").value=""; $("negative").value=""; saveForm(); renderSettings(); setStatus("Form reset to defaults.","note"); };
   $("refFiles").addEventListener("change", e=>{
     const files = [...e.target.files];
-    const max = curTool.refs ? curTool.refs.max : 0;
+    const max = curTool.refs ? curTool.refs.max : 10;
     for(const f of files){
       if(refs.length>=max){ alert("This tool takes at most "+max+" reference file"+(max>1?"s":"")+"."); break; }
       refs.push({file:f, name:f.name, type:f.type||"application/octet-stream", previewUrl: URL.createObjectURL(f)});
@@ -1403,6 +2098,31 @@ function init(){
   $("v100").onclick = ()=>{ vState.zoom=1; vState.x=0; vState.y=0; vApply(); };
   $("vReset").onclick = ()=>{ vState.rot=0; vState.x=0; vState.y=0; vFit(); };
   document.addEventListener("keydown", e=>{ if(e.key==="Escape") closeViewer(); });
+  $("viewTabWorkspace").onclick = ()=>showView("workspace");
+  $("viewTabModels").onclick = ()=>showView("models");
+  $("viewTabGallery").onclick = ()=>showView("gallery");
+  // Models tab filters.
+  const mtf = $("modelTypeFilters");
+  MODEL_TYPES.forEach(t=>{
+    const lab = el("label", null, t);
+    const cb = el("input"); cb.type = "checkbox"; cb.value = t;
+    cb.onchange = ()=>{ modelSearchState.types = [...mtf.querySelectorAll("input:checked")].map(x=>x.value); };
+    lab.prepend(cb); mtf.appendChild(lab);
+  });
+  $("modelSearchBtn").onclick = async ()=>{
+    modelSearchState.query = $("modelQuery").value;
+    modelSearchState.sort = $("modelSort").value;
+    modelSearchState.types = [...mtf.querySelectorAll("input:checked")].map(x=>x.value);
+    try{ await searchModels(false); }catch(e){ setModelStatus("<span class='err'>"+esc(e.message)+"</span>"); }
+  };
+  $("modelNextBtn").onclick = async ()=>{ try{ await searchModels(true); }catch(e){ setModelStatus("<span class='err'>"+esc(e.message)+"</span>"); } };
+  // Recent tasks filters.
+  const tsf = $("taskStatusFilter");
+  TASK_STATUSES.forEach(s=>{ const o = el("option", null, s); o.value = s; tsf.appendChild(o); });
+  const ttf = $("taskToolFilter");
+  TOOLS.forEach(t=>{ const o = el("option", null, t.name); o.value = t.name; ttf.appendChild(o); });
+  $("taskListBtn").onclick = async ()=>{ try{ await loadTaskList(false); }catch(e){ $("taskList").innerHTML = "<p class='err'>"+esc(e.message)+"</p>"; } };
+  $("taskListNext").onclick = async ()=>{ try{ await loadTaskList(true); }catch(e){ $("taskList").innerHTML = "<p class='err'>"+esc(e.message)+"</p>"; } };
   renderGroups(); renderTools(); renderSettings(); renderRefs(); renderGallery();
 }
 init();

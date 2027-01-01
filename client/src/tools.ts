@@ -1,12 +1,14 @@
-// TensorArt tool catalog — all 36 live OpenAPI tools (33 verified via
+// TensorArt tool catalog — all 37 live OpenAPI tools (33 verified via
 // tool/list 2026-12-16; +2 Qwen-Image 2.1 Turbo tools from
 // tensorart-skills commit d1922ef, REQ-252, 2026-12-17, verified live via
 // tool/list; +1 community_image_edit from tensorart-skills commit
-// 7f9c35c, REQ-273, 2026-12-29 — tool/list re-verification still pending)
-// with their real positional input shapes. Quote-required tools
-// (community_*, image_edit_qwen_image_21[_turbo], MiniMax-H3 video) must be
-// quoted and confirmed before running; preset tools (now 7 open preset
-// image tools) run at their estimated cost.
+// 7f9c35c, REQ-273, 2026-12-29; +1 community_inpaint v1.3 REQ-288
+// 2027-01-01 — tool/list re-verified live 2027-01-01: 37 tools on both
+// TensorArt and TensorHub, community_inpaint present on both) with their
+// real positional input shapes. Quote-required tools (community_*,
+// image_edit_qwen_image_21[_turbo], MiniMax-H3 video) must be quoted and
+// confirmed before running; preset tools (now 7 open preset image tools)
+// run at their estimated cost.
 
 export type Site = "tensor" | "tensorhub" | "tusi";
 export const SITES: Record<Site, { label: string; short: string; base: string; prefix: string }> = {
@@ -28,7 +30,7 @@ export function siteOfKeyPrefix(key: string): Site | null {
 export type Group = "Text2Img" | "Img2Img" | "Edit" | "Video" | "Utilities";
 export type Variant =
   | "presetWH" // prompt + width/height (+count) + optional options
-  | "community" // checkpoint ID + full options (+ source image for img2img)
+  | "community" // checkpoint ID + full options (+ source image for img2img, + mask for inpaint)
   | "qwenEdit" // 1-10 refs + resolution/steps/cfg/loras options
   | "smart" // simple API model: prompt + aspect + size (+ refs for smart_edit)
   | "refOnly" // single reference image, no prompt (utilities, three-view)
@@ -54,7 +56,37 @@ export interface ToolDef {
   defaults?: Partial<FormState>;
 }
 
-export interface LoraRow { modelId: string; name: string; weight: number }
+export interface LoraRow { modelId: string; name: string; weight: number; modelFileId?: string }
+export interface EmbeddingRow { modelId: string; modelFileId?: string }
+export interface HiresFixConfig {
+  upscaler: string;
+  scale: number;
+  secondPassSteps: number;
+  denoisingStrength: number;
+}
+export interface ADetailerPass {
+  model: string;
+  prompt?: string;
+  negativePrompt?: string;
+  confidence?: number;
+  denoisingStrength?: number;
+  steps?: number;
+  cfgScale?: number;
+  loras?: Array<{ modelId: string; weight: number }>;
+}
+export interface ControlNetEntry {
+  inputImage: { url: string; mimeType: string };
+  /** Attached reference slot to use as the control image (preferred);
+      resolved to the uploaded ref at build time. Falls back to inputImage.url. */
+  refIndex?: number;
+  model: string;
+  module: string;
+  weight: number;
+  guidanceStart: number;
+  guidanceEnd: number;
+  controlMode: string;
+  pixelPerfect: boolean;
+}
 export interface RefFile {
   id: string;
   filename: string;
@@ -71,6 +103,7 @@ export interface FormState {
   negative: string;
   checkpointId: string;
   checkpointName: string;
+  checkpointModelFileId: string; // For multi-file checkpoints
   width: number;
   height: number;
   // Last non-preset size, so tapping Custom restores it after a preset.
@@ -99,6 +132,14 @@ export interface FormState {
   feather: string;
   garmentSize: string;
   garmentQuality: string;
+  maskBlur: number; // Inpaint mask blur (stored separately, not in shift for clarity)
+  // Advanced community controls (v1.3)
+  clipSkip: number;
+  sdVae: string;
+  embeddings: EmbeddingRow[];
+  hiresFix: HiresFixConfig | null;
+  adetailer: ADetailerPass[];
+  controlnets: ControlNetEntry[];
 }
 
 export const DEFAULT_FORM: FormState = {
@@ -106,6 +147,7 @@ export const DEFAULT_FORM: FormState = {
   negative: "",
   checkpointId: "",
   checkpointName: "",
+  checkpointModelFileId: "",
   width: 1024,
   height: 1024,
   count: 1,
@@ -130,6 +172,14 @@ export const DEFAULT_FORM: FormState = {
   feather: "32",
   garmentSize: "1024x1024",
   garmentQuality: "standard",
+  maskBlur: 4,
+  // Advanced community controls (v1.3)
+  clipSkip: 1,
+  sdVae: "",
+  embeddings: [],
+  hiresFix: null,
+  adetailer: [],
+  controlnets: [],
 };
 
 
@@ -200,10 +250,14 @@ export const TOOLS: ToolDef[] = [
     blurb: "Restyle a source image with any published checkpoint + LoRAs. Qwen-Image-2.1 checkpoints are rejected here — use Edit.",
     refs: { min: 1, max: 1, accept: IMG_ACCEPT, label: "Source image" },
     defaults: { width: 768, height: 1344, steps: 10, denoise: 0.65 } },
+  { name: "community_inpaint", label: "Community Checkpoint Inpaint", group: "Img2Img", kind: "image", cost: 1.0, quote: true, variant: "community",
+    blurb: "Mask-guided inpainting with published checkpoints (UNet, FLUX.1, KREA_2, MOSS-Image, Qwen-Image-2.1). FLUX.2/FLUX.3/MiniMax-H3 explicitly rejected.",
+    refs: { min: 2, max: 2, accept: IMG_ACCEPT, label: "Source + Mask" },
+    defaults: { width: 768, height: 1344, steps: 10, denoise: 0.75 } },
 
   // ---- Edit ----
   { name: "community_image_edit", label: "Community Checkpoint Edit", group: "Edit", kind: "image", cost: 1.0, quote: true, variant: "community",
-    blurb: "Instruction editing with 1–10 ordered images and any published Qwen-Image-2.1 or FLUX.3-Image-Klein checkpoint by version ID. Resolution 1MP/2MP/4MP. FLUX.3-Image-Klein checkpoints lock sampler euler / scheduler simple — the quote rejects other values.",
+    blurb: "Instruction editing: Qwen-Image-2.1 (1–10 images), FLUX.3-Image-Klein Distilled/Base (1–10 images), FLUX.2 Klein 4B/9B Distilled/Base (1–3 unique images, fixed denoise=1; Distilled: 4 steps/CFG 1/no negative; Base: 20 steps/CFG 3.5). Resolution 1MP/2MP/4MP or explicit width/height. On FLUX.2 Klein, explicit non-auto aspectRatio allowed; on Qwen/FLUX.3, auto + resolution preserves Image 1 aspect.",
     refs: { min: 1, max: 10, accept: IMG_ACCEPT, label: "Reference images" },
     defaults: { steps: 25, cfg: 1, sampler: "euler", scheduler: "simple", resolution: "1MP" } },
   { name: "image_edit_qwen_image_21", label: "Qwen-Image 2.1 Edit", group: "Edit", kind: "image", cost: 3.0, quote: true, variant: "qwenEdit",
@@ -246,14 +300,14 @@ export const TOOLS: ToolDef[] = [
   { name: "reference2video_minimax_h3", label: "MiniMax-H3 Reference to Video", group: "Video", kind: "video", cost: 20.0, quote: true, variant: "h3",
     blurb: "Reference images/video/audio drive the clip. Tag them <Picture 1>, <Video 1>, <Audio 1> in the prompt.",
     refs: { min: 1, max: 12, accept: `${IMG_ACCEPT},video/mp4,video/quicktime,audio/mpeg,audio/wav`, label: "Reference media", media: true },
-    defaults: { resolution: "768p", aspect: "16:9", duration: "5", steps: 15, mode: "NORMAL" } },
+    defaults: { resolution: "768p", aspect: "16:9", duration: "5", steps: 15, mode: "NORMAL", sampler: "res_multistep", scheduler: "simple" } },
   { name: "image2video_minimax_h3", label: "MiniMax-H3 Image to Video", group: "Video", kind: "video", cost: 20.0, quote: true, variant: "h3",
     blurb: "First frame, last frame, or both — H3 animates between them.",
     refs: { min: 1, max: 2, accept: IMG_ACCEPT, label: "First / last frame" },
-    defaults: { resolution: "768p", aspect: "16:9", duration: "5", steps: 15, mode: "NORMAL" } },
+    defaults: { resolution: "768p", aspect: "16:9", duration: "5", steps: 15, mode: "NORMAL", sampler: "res_multistep", scheduler: "simple" } },
   { name: "text2video_minimax_h3", label: "MiniMax-H3 Text to Video", group: "Video", kind: "video", cost: 20.0, quote: true, variant: "h3",
     blurb: "Text-to-video, 4–15s, 480p / 768p / 1080p, 24 fps.",
-    defaults: { resolution: "768p", aspect: "16:9", duration: "5", steps: 15, mode: "NORMAL" } },
+    defaults: { resolution: "768p", aspect: "16:9", duration: "5", steps: 15, mode: "NORMAL", sampler: "res_multistep", scheduler: "simple" } },
   { name: "text2video_wan22", label: "Wan 2.2 Text to Video", group: "Video", kind: "video", cost: 18.32, quote: false, variant: "videoSimple",
     blurb: "720p, 3–5 seconds.",
     selects: [
@@ -335,6 +389,9 @@ export const MAX_LORAS_VIDEO = 3;
  * Wan 2.2/2.5/2.7, LTX 2.3 and live_wallpaper expose no steps input at
  * all in the live tool list — sampling is fixed by those models.
  */
+export const H3_SAMPLERS = ["res_multistep", "euler", "dpmpp_2m", "deis", "euler_ancestral"];
+export const H3_SCHEDULERS = ["simple", "sgm_uniform", "beta", "normal"];
+export const COMMUNITY_ASPECTS = ["auto", "1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"];
 export const H3_STEPS_DEFAULT = 15;
 export const H3_STEPS_MIN = 1;
 export const H3_STEPS_MAX = 25;
@@ -385,7 +442,12 @@ function cleanLoras(form: FormState, max: number) {
   return form.loras
     .filter((l) => /^\d+$/.test(l.modelId.trim()))
     .slice(0, max)
-    .map((l) => ({ modelId: l.modelId.trim(), weight: l.weight }));
+    .map((l) => {
+      const row: { modelId: string; weight: number; modelFileId?: string } =
+        { modelId: l.modelId.trim(), weight: l.weight };
+      if (l.modelFileId && /^\d+$/.test(l.modelFileId.trim())) row.modelFileId = l.modelFileId.trim();
+      return row;
+    });
 }
 
 function seedValue(form: FormState): number {
@@ -443,26 +505,256 @@ export function buildInputs(tool: ToolDef, form: FormState, refs: RefFile[]): In
         // negative prompt (Qwen-Image-2.1 / FLUX.3-Image-Klein Distilled
         // reject it at CFG 1). FLUX.3-Image-Klein locks euler/simple —
         // enforced by the quote, not silently rewritten here.
+        // FLUX.2 Klein: 1–3 unique images, fixed denoise=1
         if (refs.length > 10) throw new Error("Community Checkpoint Edit takes at most 10 images — remove some references.");
         const editOpts: Record<string, unknown> = {
-          resolution: ["1MP", "2MP", "4MP"].includes(form.resolution) ? form.resolution : "1MP",
           steps: Math.min(60, Math.max(1, Math.round(form.steps) || 25)),
           cfgScale: form.cfg,
           sampler: form.sampler, scheduler: form.scheduler, seed: seedValue(form),
         };
+        
+        // aspectRatio or resolution budget
+        if (form.aspect && form.aspect !== "auto") {
+          editOpts.aspectRatio = form.aspect;
+        } else if (["1MP", "2MP", "4MP"].includes(form.resolution)) {
+          editOpts.resolution = form.resolution;
+        } else {
+          editOpts.resolution = "1MP";
+        }
+        
+        // count: 1-4 where supported
+        editOpts.count = Math.max(1, Math.min(4, Math.round(form.count) || 1));
+        
         const editLoras = cleanLoras(form, MAX_LORAS_IMAGE)
           .map((l) => ({ ...l, weight: Math.min(2, Math.max(-2, l.weight)) }));
         if (editLoras.length) editOpts.loras = editLoras;
+        if (form.checkpointModelFileId && /^\d+$/.test(form.checkpointModelFileId.trim())) {
+          editOpts.checkpointModelFileId = form.checkpointModelFileId.trim();
+        }
         return [S(prompt), S(form.checkpointId.trim()), A(refs.map((_, i) => refObj(i))), O(editOpts)];
       }
+      if (tool.name === "community_inpaint") {
+        // IMAGE_TO_INPAINT / Qwen-Image-2.1 masked IMAGE_EDIT: source +
+        // mask, denoisingStrength 0.1-1.0 default 0.75, maskBlur 1-64
+        // default 4 (0-64 MOSS-Image only, rejected on Qwen-Image-2.1).
+        // Supported families: UNet, FLUX.1, KREA_2, MOSS-Image,
+        // Qwen-Image-2.1 (routed via masked IMAGE_EDIT). FLUX.2,
+        // FLUX.3-Image-Klein, MiniMax-H3-Image explicitly rejected.
+        if (refs.length !== 2) throw new Error("Community Inpaint requires exactly 2 images: source image + mask image.");
+        
+        // Validate denoisingStrength - no silent clamping
+        const denoise = form.denoise;
+        if (denoise < 0.1 || denoise > 1.0) {
+          throw new Error(`Denoising strength must be 0.1–1.0 (got ${denoise})`);
+        }
+        
+        // Validate maskBlur - use dedicated maskBlur field
+        const maskBlur = Math.round(form.maskBlur);
+        // maskBlur 0 is only allowed on MOSS-Image; validation happens at quote time
+        // for checkpoint family. For now, reject clearly invalid values.
+        if (maskBlur < 0 || maskBlur > 64) {
+          throw new Error(`Mask blur must be 0–64 (got ${maskBlur}). Note: maskBlur=0 is only allowed on MOSS-Image checkpoints.`);
+        }
+        
+        const inpaintOpts: Record<string, unknown> = {
+          steps: form.steps, cfgScale: form.cfg,
+          sampler: form.sampler, scheduler: form.scheduler, seed: seedValue(form),
+          denoisingStrength: denoise,
+          maskBlur: maskBlur,
+        };
+        // aspectRatio: "auto" keeps explicit width/height; a set ratio
+        // replaces them (mutually exclusive, per upstream v1.3).
+        if (form.aspect && form.aspect !== "auto") {
+          inpaintOpts.aspectRatio = form.aspect;
+        } else {
+          inpaintOpts.width = form.width;
+          inpaintOpts.height = form.height;
+        }
+        if (form.negative.trim()) inpaintOpts.negativePrompt = form.negative.trim();
+        const inpaintLoras = cleanLoras(form, MAX_LORAS_IMAGE);
+        if (inpaintLoras.length) inpaintOpts.loras = inpaintLoras;
+        if (form.checkpointModelFileId && /^\d+$/.test(form.checkpointModelFileId.trim())) {
+          inpaintOpts.checkpointModelFileId = form.checkpointModelFileId.trim();
+        }
+        return [S(prompt), S(form.checkpointId.trim()), O(refObj(0)), O(refObj(1)), O(inpaintOpts)];
+      }
+      
+      // General T2I/I2I with aspectRatio and count
       const opts: Record<string, unknown> = {
-        width: form.width, height: form.height, steps: form.steps, cfgScale: form.cfg,
+        steps: form.steps, cfgScale: form.cfg,
         sampler: form.sampler, scheduler: form.scheduler, seed: seedValue(form),
         modelSamplingShift: form.shift,
       };
+      
+      // aspectRatio: "1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", plus "auto" on img2img
+      // Mutually exclusive with explicit width/height
+      if (form.aspect && form.aspect !== "auto") {
+        opts.aspectRatio = form.aspect;
+      } else {
+        opts.width = form.width;
+        opts.height = form.height;
+      }
+      
+      // count: 1-4 (T2I/I2I), subject to entitlement and single-image caps
+      opts.count = Math.max(1, Math.min(4, Math.round(form.count) || 1));
+
       if (form.negative.trim()) opts.negativePrompt = form.negative.trim();
       const loras = cleanLoras(form, MAX_LORAS_IMAGE);
       if (loras.length) opts.loras = loras;
+      if (form.checkpointModelFileId && /^\d+$/.test(form.checkpointModelFileId.trim())) {
+        opts.checkpointModelFileId = form.checkpointModelFileId.trim();
+      }
+      
+      // Advanced community controls (v1.3) for T2I/I2I only
+      // clipSkip: 1-12, UNet only; we cannot validate family client-side, so emit as-is
+      // and let the quote reject DiT families with >1
+      if (form.clipSkip > 1 && form.clipSkip <= 12) {
+        opts.clipSkip = Math.round(form.clipSkip);
+      }
+      
+      // sdVae: family-whitelisted VAE string; invalid values rejected at quote time
+      if (form.sdVae && form.sdVae.trim() !== "") {
+        opts.sdVae = form.sdVae.trim();
+      }
+      
+      // embeddings: 0-6 entries {modelId, modelFileId?}, UNet only
+      // Non-UNet families will reject at quote time
+      const cleanEmbeddings = form.embeddings
+        .filter((e) => /^\d{10,}$/.test(e.modelId.trim()))
+        .slice(0, 6)
+        .map((e) => {
+          const entry: Record<string, string> = { modelId: e.modelId.trim() };
+          if (e.modelFileId && e.modelFileId.trim() !== "") {
+            entry.modelFileId = e.modelFileId.trim();
+          }
+          return entry;
+        });
+      if (cleanEmbeddings.length > 0) {
+        opts.embeddings = cleanEmbeddings;
+      }
+      
+      // hiresFix: T2I ONLY
+      if (tool.name === "community_text2image" && form.hiresFix) {
+        const hf = form.hiresFix;
+        // Validate upscaler is present
+        if (!hf.upscaler || hf.upscaler.trim() === "") {
+          throw new Error("hiresFix requires an upscaler to be selected");
+        }
+        // Validate ranges
+        if (hf.scale < 1 || hf.scale > 4) {
+          throw new Error(`hiresFix scale must be 1–4 (got ${hf.scale})`);
+        }
+        if (hf.secondPassSteps < 1 || hf.secondPassSteps > 60) {
+          throw new Error(`hiresFix secondPassSteps must be 1–60 (got ${hf.secondPassSteps})`);
+        }
+        if (hf.denoisingStrength < 0.1 || hf.denoisingStrength > 1.0) {
+          throw new Error(`hiresFix denoisingStrength must be 0.1–1.0 (got ${hf.denoisingStrength})`);
+        }
+        opts.hiresFix = {
+          upscaler: hf.upscaler.trim(),
+          scale: hf.scale,
+          secondPassSteps: Math.round(hf.secondPassSteps),
+          denoisingStrength: hf.denoisingStrength,
+        };
+      } else if (tool.name !== "community_text2image" && form.hiresFix) {
+        throw new Error("hiresFix is only supported on community_text2image (not img2img, edit, or inpaint)");
+      }
+      
+      // adetailer: T2I & I2I, 1-2 passes
+      // Banned families: Z-Image*, Anima, Qwen-Image-2.1, MOSS-Image, FLUX.3, MiniMax-H3-Image
+      // We cannot validate family client-side, so emit as-is and let quote reject
+      if (form.adetailer && form.adetailer.length > 0) {
+        if (tool.name !== "community_text2image" && tool.name !== "community_img2img") {
+          throw new Error("adetailer is only supported on community_text2image and community_img2img (not edit or inpaint)");
+        }
+        if (form.adetailer.length > 2) {
+          throw new Error(`adetailer supports at most 2 passes (got ${form.adetailer.length})`);
+        }
+        const cleanedPasses = form.adetailer.slice(0, 2).map((pass) => {
+          if (!pass.model || pass.model.trim() === "") {
+            throw new Error("Each adetailer pass requires a model (detector) to be selected");
+          }
+          const cleaned: Record<string, unknown> = { model: pass.model.trim() };
+          if (pass.prompt && pass.prompt.trim() !== "") cleaned.prompt = pass.prompt.trim();
+          if (pass.negativePrompt && pass.negativePrompt.trim() !== "") cleaned.negativePrompt = pass.negativePrompt.trim();
+          if (pass.confidence !== undefined && pass.confidence !== null) {
+            if (pass.confidence < 0 || pass.confidence > 1) {
+              throw new Error(`adetailer confidence must be 0–1 (got ${pass.confidence})`);
+            }
+            cleaned.confidence = pass.confidence;
+          }
+          if (pass.denoisingStrength !== undefined && pass.denoisingStrength !== null) {
+            if (pass.denoisingStrength < 0.1 || pass.denoisingStrength > 1.0) {
+              throw new Error(`adetailer denoisingStrength must be 0.1–1.0 (got ${pass.denoisingStrength})`);
+            }
+            cleaned.denoisingStrength = pass.denoisingStrength;
+          }
+          if (pass.steps !== undefined && pass.steps !== null) {
+            if (pass.steps < 1 || pass.steps > 60) {
+              throw new Error(`adetailer steps must be 1–60 (got ${pass.steps})`);
+            }
+            cleaned.steps = Math.round(pass.steps);
+          }
+          if (pass.cfgScale !== undefined && pass.cfgScale !== null) {
+            cleaned.cfgScale = pass.cfgScale;
+          }
+          if (pass.loras && pass.loras.length > 0) {
+            const cleanedLoras = pass.loras
+              .filter((l) => /^\d{10,}$/.test(l.modelId.trim()))
+              .map((l) => ({ modelId: l.modelId.trim(), weight: l.weight }));
+            if (cleanedLoras.length > 0) cleaned.loras = cleanedLoras;
+          }
+          return cleaned;
+        });
+        opts.adetailer = { args: cleanedPasses };
+      }
+      
+      // controlnets: T2I & I2I
+      // Unsupported on FLUX_2*, PonyV7, Anima, MOSS-Image, FLUX.3
+      if (form.controlnets && form.controlnets.length > 0) {
+        if (tool.name !== "community_text2image" && tool.name !== "community_img2img") {
+          throw new Error("controlnets is only supported on community_text2image and community_img2img (not edit or inpaint)");
+        }
+        const cleanedControlNets = form.controlnets.map((cn) => {
+          if (cn.refIndex != null) {
+            if (!Number.isInteger(cn.refIndex) || cn.refIndex < 0 || cn.refIndex >= refs.length) {
+              throw new Error(`controlnet references image #${(cn.refIndex ?? 0) + 1}, which is not attached — attach it as a reference first.`);
+            }
+          } else if (!cn.inputImage || !cn.inputImage.url) {
+            throw new Error("Each controlnet requires an inputImage with a URL, or a reference image picked from the attached references.");
+          }
+          if (!cn.model || cn.model.trim() === "") {
+            throw new Error("Each controlnet requires a model to be selected");
+          }
+          if (!cn.module || cn.module.trim() === "") {
+            throw new Error("Each controlnet requires a module (preprocessor) to be selected");
+          }
+          if (cn.weight < 0 || cn.weight > 2) {
+            throw new Error(`controlnet weight must be 0–2 (got ${cn.weight})`);
+          }
+          if (cn.guidanceStart < 0 || cn.guidanceStart > 1) {
+            throw new Error(`controlnet guidanceStart must be 0–1 (got ${cn.guidanceStart})`);
+          }
+          if (cn.guidanceEnd < 0 || cn.guidanceEnd > 1) {
+            throw new Error(`controlnet guidanceEnd must be 0–1 (got ${cn.guidanceEnd})`);
+          }
+          return {
+            // A picked reference resolves through the same __input
+            // mechanism as every other image input (the bridge uploads
+            // it and substitutes the URL); a pasted URL passes through.
+            inputImage: cn.refIndex != null ? refObj(cn.refIndex) : cn.inputImage,
+            model: cn.model.trim(),
+            module: cn.module.trim(),
+            weight: cn.weight,
+            guidanceStart: cn.guidanceStart,
+            guidanceEnd: cn.guidanceEnd,
+            controlMode: cn.controlMode || "Balanced",
+            pixelPerfect: cn.pixelPerfect !== undefined ? cn.pixelPerfect : true,
+          };
+        });
+        opts.controlnets = cleanedControlNets;
+      }
+      
       if (tool.name === "community_img2img") {
         opts.denoisingStrength = form.denoise;
         return [S(prompt), S(form.checkpointId.trim()), O(refObj(0)), O(opts)];
@@ -526,10 +818,33 @@ export function buildInputs(tool: ToolDef, form: FormState, refs: RefFile[]): In
         mode: form.mode, resolution: form.resolution, aspectRatio: form.aspect,
         duration: Number(form.duration),
       };
-      // Steps are only an input in NORMAL 480p/768p (1-25, default 15);
-      // FAST / PIKA_FLEX / 1080p run their fixed step count, so sending
-      // steps there would be an incompatible value.
-      if (h3StepsAdjustable(form)) opts.steps = h3EffectiveSteps(tool.name, form);
+      
+      // Steps, sampler, scheduler: only in NORMAL 480p/768p
+      // Fixed recipes (FAST, PIKA_FLEX, 1080p) reject custom sampling overrides
+      if (h3StepsAdjustable(form)) {
+        opts.steps = h3EffectiveSteps(tool.name, form);
+        
+        // Add sampler/scheduler for Standard NORMAL 480p/768p
+        // 5 samplers: res_multistep (default), euler, dpmpp_2m, deis, euler_ancestral
+        // 4 schedulers: simple (default), sgm_uniform, beta, normal
+        const H3_SAMPLERS = ["res_multistep", "euler", "dpmpp_2m", "deis", "euler_ancestral"];
+        const H3_SCHEDULERS = ["simple", "sgm_uniform", "beta", "normal"];
+        
+        const sampler = form.sampler && H3_SAMPLERS.includes(form.sampler) ? form.sampler : "res_multistep";
+        const scheduler = form.scheduler && H3_SCHEDULERS.includes(form.scheduler) ? form.scheduler : "simple";
+        
+        opts.sampler = sampler;
+        opts.scheduler = scheduler;
+      }
+      
+      // checkpointModelId + checkpointModelFileId: Standard NORMAL 480p/768p only
+      if (form.checkpointId && h3StepsAdjustable(form)) {
+        opts.checkpointModelId = form.checkpointId.trim();
+        if (form.checkpointModelFileId && /^\d+$/.test(form.checkpointModelFileId.trim())) {
+          opts.checkpointModelFileId = form.checkpointModelFileId.trim();
+        }
+      }
+      
       const loras = cleanLoras(form, MAX_LORAS_VIDEO);
       if (loras.length) opts.loras = loras;
       if (tool.name === "text2video_minimax_h3") return [S(prompt), O(opts)];

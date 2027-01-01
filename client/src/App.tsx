@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim, bytesToBase64 } from "@hatch/space-sdk/client";
-import { ClipboardPaste, Eye, FileSearch, Folder, Pencil, Trash2 } from "lucide-react";
+import { ClipboardPaste, Eye, FileSearch, Folder, Pencil, Trash2, Search } from "lucide-react";
 import {
   TaArrowUp, TaAspectCustom, TaAspectLandscape, TaAspectPortrait, TaAspectSquare,
   TaBolt, TaCaption, TaCheck, TaChevronDown, TaChevronLeft,
@@ -21,17 +21,28 @@ import { FullscreenImageViewer } from "./fullscreenViewer";
 import {
 TOOLS, GROUPS, DEFAULT_FORM, SITES, SITE_ORDER,
 COMMUNITY_SAMPLERS, COMMUNITY_SCHEDULERS, QWEN_SAMPLERS, QWEN_SCHEDULERS,
+H3_SAMPLERS, H3_SCHEDULERS, COMMUNITY_ASPECTS,
 buildInputs, refTag, fmtCredits,
 MAX_LORAS_IMAGE, MAX_LORAS_VIDEO, h3EffectiveSteps, h3FixedStepsNote,
   h3StepsAdjustable, normalizeH3Form, H3_STEPS_DEFAULT, H3_STEPS_MIN, H3_STEPS_MAX,
 type FormState, type Group, type LoraRow, type RefFile, type Site, type ToolDef,
+type EmbeddingRow, type HiresFixConfig, type ADetailerPass, type ControlNetEntry,
 } from "./tools";
+import { ModelsTab } from "./ModelsTab";
 
 const FIELDS = actionFields<typeof Actions>();
 
 type State = ApiResponse<typeof api, "getState">;
 type Output = State["outputs"][number];
 type Job = State["jobs"][number];
+
+/** One row of the read-only recent-tasks list (list_tasks.py output). */
+type RecentTask = {
+  taskId?: string; toolName?: string; tool?: string; status?: string;
+  credits?: number | string; createdAtMs?: number | string;
+  finishedAtMs?: number | string; failCode?: string; failMessage?: string;
+  moderationStatus?: string;
+};
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -551,6 +562,18 @@ function metadataText(o: Output, folderName: string | null): string {
   }
   if (f?.count && f.count > 1) lines.push(`Count: ${f.count}`);
   if (o.credits != null) lines.push(`Credits: ${fmtCredits(o.credits)}`);
+  if (o.actualCredits != null) lines.push(`Credits actually charged: ${fmtCredits(o.actualCredits)}`);
+  if (o.moderationStatus) {
+    lines.push(`Moderation: ${o.moderationStatus}${o.moderationStatus === "BLOCKED" ? " — output withheld, no download" : o.moderationStatus === "REVIEWING" ? " — still under review, download withheld" : ""}`);
+  }
+  if (o.failCode || o.failMessage) {
+    lines.push(`Failed: ${[o.failCode, o.failSubCode].filter(Boolean).join(" / ")}${o.failMessage ? ` — ${o.failMessage}` : ""}`);
+  }
+  if (o.requestedDurationSeconds != null) lines.push(`Requested duration: ${o.requestedDurationSeconds}s`);
+  if (o.createdAtMs != null) lines.push(`Task created: ${new Date(o.createdAtMs).toLocaleString()}`);
+  if (o.finishedAtMs != null) lines.push(`Task finished: ${new Date(o.finishedAtMs).toLocaleString()}`);
+  if (o.seed) lines.push(`Output seed: ${o.seed}`);
+  if (o.width && o.height) lines.push(`Output size: ${o.width}×${o.height}`);
   lines.push(`Created: ${new Date(o.createdAt).toLocaleString()}`);
   lines.push(`File: ${o.filename} · ${fmtSize(o.sizeBytes)}`);
   lines.push(`Folder: ${folderName ?? "Unfiled"}`);
@@ -716,7 +739,14 @@ function siteConfigsKey(m: SiteConfigs): string {
   return JSON.stringify({ v: m.v, current: m.current, configs });
 }
 
+/** An output whose moderation is REVIEWING or BLOCKED has no file to
+    download (the API returns an empty URL) — never offer it a download. */
+function moderationHeld(o: Output): boolean {
+  return o.moderationStatus === "REVIEWING" || o.moderationStatus === "BLOCKED";
+}
+
 async function downloadOutput(o: Output) {
+  if (moderationHeld(o)) return; // defense in depth — buttons hide it too
   const res = await fetch(o.url);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
@@ -802,6 +832,9 @@ function LoraEditor({ loras, onChange, family, max }: {
           <input aria-label={`LoRA ${i + 1} model version ID`} type="text" inputMode="numeric"
             placeholder="Model version ID (64-bit, digits)" value={l.modelId}
             onChange={(e) => patch(i, { modelId: e.target.value.replace(/[^\d]/g, "") })} />
+          <input aria-label={`LoRA ${i + 1} model file ID`} type="text" inputMode="numeric"
+            placeholder="Model file ID (only for multi-file versions)" value={l.modelFileId ?? ""}
+            onChange={(e) => patch(i, { modelFileId: e.target.value.replace(/[^\d]/g, "") || undefined })} />
           <SliderRow label="Weight" hint="LoRA strength, -2 to 2. 0.8 is a safe default."
             value={l.weight} min={-2} max={2} step={0.05} onChange={(v) => patch(i, { weight: v })} />
         </div>
@@ -813,6 +846,210 @@ function LoraEditor({ loras, onChange, family, max }: {
       </button>
       {max > 3 && loras.length > 3 && (
         <p className="text-xs text-amber-300">Heads up: without Pro, the API entitlement is 3 LoRAs — the quote may reject {loras.length} with an entitlement error. Drop to 3 to proceed, or quote anyway to check.</p>
+      )}
+    </div>
+  );
+}
+
+/** Embeddings (Textual Inversion) — UNet community T2I/I2I only, 0–6. */
+function EmbeddingEditor({ embeddings, onChange }: {
+  embeddings: EmbeddingRow[]; onChange: (e: EmbeddingRow[]) => void;
+}) {
+  const patch = (i: number, p: Partial<EmbeddingRow>) =>
+    onChange(embeddings.map((e, j) => (j === i ? { ...e, ...p } : e)));
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <Label hint="Textual Inversion embeddings. UNet families only (SD 1.5 / SDXL / Illustrious / Pony / NoobAI / CosXL / Playground) — other families reject them at quote time.">
+          Embeddings
+        </Label>
+        <span className="text-xs text-[var(--dim)]">{embeddings.length}/6</span>
+      </div>
+      {embeddings.map((e, i) => (
+        <div key={i} className="rounded-xl bg-[var(--surface2)] p-3 space-y-2">
+          <div className="flex items-center gap-2">
+            <input aria-label={`Embedding ${i + 1} model version ID`} type="text" inputMode="numeric"
+              placeholder="Model version ID (64-bit, digits)" value={e.modelId}
+              onChange={(ev) => patch(i, { modelId: ev.target.value.replace(/[^\d]/g, "") })} />
+            <button type="button" aria-label={`Remove embedding ${i + 1}`} className="shrink-0 rounded-lg p-2 text-[var(--dim)] hover:text-[var(--danger)]"
+              onClick={() => onChange(embeddings.filter((_, j) => j !== i))}><Trash2 size={16} /></button>
+          </div>
+          <input aria-label={`Embedding ${i + 1} model file ID`} type="text" inputMode="numeric"
+            placeholder="Model file ID (only for multi-file versions)" value={e.modelFileId ?? ""}
+            onChange={(ev) => patch(i, { modelFileId: ev.target.value.replace(/[^\d]/g, "") || undefined })} />
+        </div>
+      ))}
+      <button type="button" disabled={embeddings.length >= 6}
+        className="w-full rounded-xl border border-[var(--border)] py-2 text-sm font-medium disabled:opacity-40"
+        onClick={() => onChange([...embeddings, { modelId: "" }])}>
+        Add embedding
+      </button>
+    </div>
+  );
+}
+
+const HIRES_UPSCALERS = ["4x-UltraSharp", "Latent", "4x-AnimeSharp", "4x-FoolhardyRemacri", "ESRGAN_4x", "SwinIR_4x"];
+
+/** Hires.fix — community_text2image only. Upscale credits are in the quote. */
+function HiresFixEditor({ value, onChange }: {
+  value: HiresFixConfig | null; onChange: (v: HiresFixConfig | null) => void;
+}) {
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <Label hint="Second-pass upscale after the first generation (T2I only). The quote includes the upscale credits — confirm it before generating.">
+          Hires.fix
+        </Label>
+        <button type="button" aria-pressed={!!value}
+          className={`rounded-full px-3 py-1 text-xs font-medium ${value ? "bg-sky-500 text-white" : "bg-[var(--surface3)]"}`}
+          onClick={() => onChange(value ? null : { upscaler: "4x-UltraSharp", scale: 2, secondPassSteps: 20, denoisingStrength: 0.5 })}>
+          {value ? "On" : "Off"}
+        </button>
+      </div>
+      {value && (
+        <div className="space-y-3 rounded-xl bg-[var(--surface2)] p-3">
+          <SelectRow label="Upscaler" value={HIRES_UPSCALERS.includes(value.upscaler) ? value.upscaler : HIRES_UPSCALERS[0]!}
+            values={HIRES_UPSCALERS} onChange={(v) => onChange({ ...value, upscaler: v })} />
+          <SliderRow label="Scale" hint="Upscale factor, 1–4."
+            value={value.scale} min={1} max={4} step={0.5} onChange={(v) => onChange({ ...value, scale: v })} />
+          <SliderRow label="Second-pass steps" hint="1–60."
+            value={value.secondPassSteps} min={1} max={60} step={1} onChange={(v) => onChange({ ...value, secondPassSteps: v })} />
+          <SliderRow label="Denoising strength" hint="0.1–1.0, default 0.5."
+            value={value.denoisingStrength} min={0.1} max={1} step={0.05} onChange={(v) => onChange({ ...value, denoisingStrength: v })} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+const ADETAILER_MODELS = ["face_yolov8n.pt", "face_yolov8s.pt", "face_yolov8m.pt", "hand_yolov8n.pt", "person_yolov8n.pt", "mediapipe_face_mesh", "mediapipe_face_full"];
+
+/** ADetailer — community T2I & I2I, 1–2 passes. Family rules are enforced
+    at quote time (banned on Z-Image / Anima / Qwen-Image-2.1 / MOSS-Image /
+    FLUX.3 / MiniMax-H3-Image; KREA_2 caps denoise at 0.25; FLUX.2 uses a
+    fixed 20-step face refinement). */
+function ADetailerEditor({ passes, onChange, isT2I }: {
+  passes: ADetailerPass[]; onChange: (p: ADetailerPass[]) => void; isT2I: boolean;
+}) {
+  const patch = (i: number, p: Partial<ADetailerPass>) =>
+    onChange(passes.map((a, j) => (j === i ? { ...a, ...p } : a)));
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <Label hint="Face/hand detail refinement passes (1–2). On T2I, steps and CFG inherit the main generation settings — overrides are rejected.">
+          ADetailer
+        </Label>
+        <span className="text-xs text-[var(--dim)]">{passes.length}/2</span>
+      </div>
+      {passes.map((a, i) => (
+        <div key={i} className="rounded-xl bg-[var(--surface2)] p-3 space-y-2">
+          <div className="flex items-center gap-2">
+            <SelectRow label={`Pass ${i + 1} detector`} value={ADETAILER_MODELS.includes(a.model) ? a.model : ADETAILER_MODELS[0]!}
+              values={ADETAILER_MODELS} onChange={(v) => patch(i, { model: v })} />
+            <button type="button" aria-label={`Remove ADetailer pass ${i + 1}`} className="shrink-0 rounded-lg p-2 text-[var(--dim)] hover:text-[var(--danger)]"
+              onClick={() => onChange(passes.filter((_, j) => j !== i))}><Trash2 size={16} /></button>
+          </div>
+          <input aria-label={`ADetailer pass ${i + 1} prompt`} type="text" placeholder="Pass prompt (optional)"
+            value={a.prompt ?? ""} onChange={(e) => patch(i, { prompt: e.target.value || undefined })} />
+          <div className="grid grid-cols-2 gap-3">
+            <SliderRow label="Confidence" hint="0–1." value={a.confidence ?? 0.5} min={0} max={1} step={0.05}
+              onChange={(v) => patch(i, { confidence: v })} />
+            <SliderRow label="Denoising" hint="0.1–1.0. KREA_2 enforces ≤ 0.25."
+              value={a.denoisingStrength ?? 0.5} min={0.1} max={1} step={0.05}
+              onChange={(v) => patch(i, { denoisingStrength: v })} />
+          </div>
+          {!isT2I && (
+            <div className="grid grid-cols-2 gap-3">
+              <SliderRow label="Steps" hint="1–60." value={a.steps ?? 20} min={1} max={60} step={1}
+                onChange={(v) => patch(i, { steps: v })} />
+              <SliderRow label="CFG" hint="Pass CFG scale." value={a.cfgScale ?? 7} min={1} max={30} step={0.5}
+                onChange={(v) => patch(i, { cfgScale: v })} />
+            </div>
+          )}
+          {isT2I && <p className="text-xs text-[var(--dim)]">On Text to Image, steps and CFG follow the main generation — overrides are rejected by the API.</p>}
+        </div>
+      ))}
+      <button type="button" disabled={passes.length >= 2}
+        className="w-full rounded-xl border border-[var(--border)] py-2 text-sm font-medium disabled:opacity-40"
+        onClick={() => onChange([...passes, { model: ADETAILER_MODELS[0]! }])}>
+        Add ADetailer pass
+      </button>
+    </div>
+  );
+}
+
+const CONTROLNET_MODULES = ["canny", "depth", "openpose", "scribble", "lineart", "softedge", "normalbae", "tile", "inpaint", "shuffle"];
+
+/** ControlNet — community T2I & I2I. The control image is picked from the
+    attached references (resolved to its uploaded URL by the bridge, like
+    every other image input); a pasted URL works too. */
+function ControlNetEditor({ entries, onChange, refs }: {
+  entries: ControlNetEntry[]; onChange: (e: ControlNetEntry[]) => void; refs: RefFile[];
+}) {
+  const patch = (i: number, p: Partial<ControlNetEntry>) =>
+    onChange(entries.map((e, j) => (j === i ? { ...e, ...p } : e)));
+  const imageRefs = refs.map((r, i) => ({ i, label: `${i + 1} · ${r.filename}` }))
+    .filter(({ i }) => refs[i]!.contentType.startsWith("image/"));
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <Label hint="ControlNet guidance from a reference image. Unsupported on FLUX_2, PonyV7, Anima, MOSS-Image and FLUX.3 — the quote rejects those. LoRAs + ControlNets together count against the 3-item non-Pro entitlement.">
+          ControlNet
+        </Label>
+        <span className="text-xs text-[var(--dim)]">{entries.length}</span>
+      </div>
+      {entries.map((e, i) => (
+        <div key={i} className="rounded-xl bg-[var(--surface2)] p-3 space-y-2">
+          <div className="flex items-center gap-2">
+            <label className="block flex-1">
+              <Label hint="Pick an attached reference image, or paste a URL below.">Control image</Label>
+              <select aria-label="Control image" className="mt-1"
+                value={e.refIndex != null ? String(e.refIndex) : ""}
+                onChange={(ev) => patch(i, { refIndex: ev.target.value === "" ? undefined : Number(ev.target.value) })}>
+                <option value="">Paste a URL instead</option>
+                {imageRefs.map((r) => <option key={r.i} value={String(r.i)}>{r.label}</option>)}
+              </select>
+            </label>
+            <button type="button" aria-label={`Remove ControlNet ${i + 1}`} className="shrink-0 rounded-lg p-2 text-[var(--dim)] hover:text-[var(--danger)]"
+              onClick={() => onChange(entries.filter((_, j) => j !== i))}><Trash2 size={16} /></button>
+          </div>
+          {e.refIndex == null && (
+            <input aria-label={`ControlNet ${i + 1} image URL`} type="url" inputMode="url" placeholder="Control image URL"
+              value={e.inputImage.url} onChange={(ev) => patch(i, { inputImage: { url: ev.target.value, mimeType: "image/png" } })} />
+          )}
+          <input aria-label={`ControlNet ${i + 1} model`} type="text" placeholder="ControlNet model (bucket model name)"
+            value={e.model} onChange={(ev) => patch(i, { model: ev.target.value })} />
+          <SelectRow label="Preprocessor" value={CONTROLNET_MODULES.includes(e.module) ? e.module : CONTROLNET_MODULES[0]!}
+            values={CONTROLNET_MODULES} onChange={(v) => patch(i, { module: v })} />
+          <div className="grid grid-cols-2 gap-3">
+            <SliderRow label="Weight" hint="0–2." value={e.weight} min={0} max={2} step={0.05}
+              onChange={(v) => patch(i, { weight: v })} />
+            <SelectRow label="Control mode" value={e.controlMode} values={["Balanced", "My prompt is more important", "ControlNet is more important"]}
+              onChange={(v) => patch(i, { controlMode: v })} />
+            <SliderRow label="Guidance start" hint="0–1." value={e.guidanceStart} min={0} max={1} step={0.05}
+              onChange={(v) => patch(i, { guidanceStart: v })} />
+            <SliderRow label="Guidance end" hint="0–1." value={e.guidanceEnd} min={0} max={1} step={0.05}
+              onChange={(v) => patch(i, { guidanceEnd: v })} />
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={e.pixelPerfect}
+              onChange={(ev) => patch(i, { pixelPerfect: ev.target.checked })} />
+            Pixel perfect
+          </label>
+        </div>
+      ))}
+      <button type="button"
+        className="w-full rounded-xl border border-[var(--border)] py-2 text-sm font-medium disabled:opacity-40"
+        onClick={() => onChange([...entries, {
+          inputImage: { url: "", mimeType: "image/png" },
+          refIndex: imageRefs[0] ? imageRefs[0].i : undefined,
+          model: "", module: "canny", weight: 1, guidanceStart: 0, guidanceEnd: 1,
+          controlMode: "Balanced", pixelPerfect: true,
+        }])}>
+        Add ControlNet
+      </button>
+      {imageRefs.length === 0 && (
+        <p className="text-xs text-[var(--dim)]">Attach a reference image first, or paste a control image URL in the entry.</p>
       )}
     </div>
   );
@@ -1003,6 +1240,52 @@ export function App() {
   const [copiedKey, setCopiedKey] = useState("");
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [refs, setRefs] = useState<RefFile[]>([]);
+  // Inpaint mask pre-check (client-side only — the quote is the enforcer):
+  // mask must be an opaque grayscale PNG matching the source's exact
+  // EXIF-oriented dimensions, ≤ 2048px. Unverifiable files pass silently.
+  const [maskError, setMaskError] = useState("");
+  useEffect(() => {
+    if (tool.name !== "community_inpaint") { setMaskError(""); return; }
+    const imageRefs = refs.filter((r) => r.contentType.startsWith("image/"));
+    if (imageRefs.length < 2) { setMaskError(""); return; }
+    const [src, mask] = imageRefs as [RefFile, RefFile];
+    let cancelled = false;
+    (async () => {
+      try {
+        const loadDims = async (r: RefFile) => {
+          const blob = r.dataBase64
+            ? new Blob([Uint8Array.from(atob(r.dataBase64), (c) => c.charCodeAt(0))], { type: r.contentType })
+            : await (await fetch(r.previewUrl)).blob();
+          const bmp = await createImageBitmap(blob);
+          return { w: bmp.width, h: bmp.height, blob };
+        };
+        const [s, m] = await Promise.all([loadDims(src), loadDims(mask)]);
+        if (cancelled) return;
+        if (s.w !== m.w || s.h !== m.h) {
+          setMaskError(`Mask is ${m.w}×${m.h} but the source is ${s.w}×${s.h} — the mask must match the source's exact dimensions.`);
+          return;
+        }
+        if (s.w > 2048 || s.h > 2048) {
+          setMaskError(`Source is ${s.w}×${s.h} — inpaint images must be ≤ 2048px per side.`);
+          return;
+        }
+        if (mask.contentType !== "image/png") {
+          setMaskError("The mask must be a PNG file.");
+          return;
+        }
+        const bytes = new Uint8Array(await m.blob.arrayBuffer());
+        const isPng = bytes.length > 29 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+        // PNG IHDR color type is byte 25: 0 = grayscale, 4 = grayscale+alpha.
+        if (isPng && bytes[25] !== 0 && bytes[25] !== 4) {
+          setMaskError("The mask must be a grayscale PNG (white = repaint, black = keep). Color PNGs are rejected by the API.");
+          return;
+        }
+        setMaskError("");
+      } catch { /* unverifiable here — the quote checks it */ }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refs, tool.name]);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
   const [quoteJobs, setQuoteJobs] = useState<Job[] | null>(null);
@@ -1259,7 +1542,7 @@ export function App() {
   const galleryRef = useRef<HTMLDivElement>(null);
   const promptRef = useRef<HTMLDivElement>(null);
   // Mobile top tabs; desktop shows both columns regardless.
-  const [mobileTab, setMobileTab] = useState<"workspace" | "gallery">("workspace");
+  const [mobileTab, setMobileTab] = useState<"workspace" | "gallery" | "models">("workspace");
   // Desktop split: workspace (left) / gallery (right) widths are
   // drag-adjustable, and the workspace + prompt window can be hidden
   // entirely so the gallery takes the full width — a toggle, brought
@@ -1721,6 +2004,13 @@ export function App() {
       const p: Partial<FormState> = { ...(t.defaults ?? {}) };
       if (t.selects) {
         for (const s of t.selects) if (!t.defaults?.[s.key]) p[s.key] = s.def;
+      }
+      // Img2Img / Edit / Inpaint start at aspect "auto": Qwen/FLUX.3 edit
+      // preserves Image 1's aspect via auto + resolution, and img2img /
+      // inpaint follow the source image. A leftover "16:9" default would
+      // override the tool's own 768×1344 size and the source aspect.
+      if (["community_img2img", "community_image_edit", "community_inpaint"].includes(t.name)) {
+        p.aspect = "auto";
       }
       // A mode with no saved configuration starts from its defaults:
       // the prompt carries over, but the seed defaults to empty (random)
@@ -2564,6 +2854,9 @@ export function App() {
       {tool.name === "community_image_edit" && (
         <p className="text-xs text-[var(--dim)]">1–10 ordered images (PNG/JPEG/WebP). Refer to them in the prompt as &lt;image1&gt;, &lt;image2&gt;… — tap a tag under an image to insert it. Qwen-Image-2.1 and FLUX.3-Image-Klein checkpoints only; FLUX.3 locks sampler euler / scheduler simple. Output keeps Image 1&apos;s aspect ratio at the chosen resolution budget; the quote confirms the exact canvas size.</p>
       )}
+      {tool.name === "community_inpaint" && (
+        <p className="text-xs text-[var(--dim)]">Exactly 2 images: the source first, then the mask. The mask must be an opaque grayscale PNG matching the source&apos;s exact dimensions (≤ 2048px) — white repaints, black keeps. Supported checkpoints: UNet families, FLUX.1, KREA_2, MOSS-Image, Qwen-Image-2.1. FLUX.2, FLUX.3-Image-Klein and MiniMax-H3-Image are rejected.</p>
+      )}
       {tool.name === "image2video_minimax_h3" && (
         <p className="text-xs text-[var(--dim)]">First image = first frame. Add a second for the last frame.</p>
       )}
@@ -2597,6 +2890,11 @@ export function App() {
                   onClick={() => { const n = [...refs]; [n[i + 1], n[i]] = [n[i]!, n[i + 1]!]; setRefs(n); }}>
                   <TaChevronRight size={14} /></button>
               </div>
+              {tool.name === "community_inpaint" && (
+                <p className="mt-1 text-center text-xs font-medium text-[var(--dim)]">
+                  {i === 0 ? "Source image" : i === 1 ? "Mask — white repaints" : `Image ${i + 1}`}
+                </p>
+              )}
               {r.contentType.startsWith("image/") && (
                 <button type="button" aria-label={`Caption reference ${i + 1}`}
                   title={`Caption this image as a prompt for ${tool.label}`}
@@ -2954,7 +3252,7 @@ export function App() {
   );
 
   const panelBody = (
-    <div className={`order-4 min-w-0 space-y-3 p-3 ${mobileTab === "gallery" ? "hidden lg:block" : ""}`}
+    <div className={`order-4 min-w-0 space-y-3 p-3 ${mobileTab === "gallery" || mobileTab === "models" ? "hidden lg:block" : ""}`}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => { e.preventDefault(); if (tool.refs) void addFiles(e.dataTransfer.files); }}>
       {/* Group tabs */}
@@ -3065,15 +3363,21 @@ export function App() {
               onChange={(e) => patch({ checkpointId: e.target.value.replace(/[^\d]/g, "") })} />
             <input {...FIELDS.enhancePrompt.checkpointName} aria-label="Checkpoint name" type="text" className="mt-2" placeholder="Checkpoint name (your label)"
               value={form.checkpointName} onChange={(e) => patch({ checkpointName: e.target.value })} />
+            <input aria-label="Checkpoint model file ID" type="text" inputMode="numeric" className="mt-2"
+              placeholder="Model file ID (only for multi-file checkpoints)"
+              value={form.checkpointModelFileId}
+              onChange={(e) => patch({ checkpointModelFileId: e.target.value.replace(/[^\d]/g, "") })} />
             <p className="mt-1 text-xs text-[var(--dim)]">
               Paste a checkpoint's version ID to switch models — the quote confirms the resolved name before you spend.
+              Or pick one in the Models tab — search, inspect trigger words and files, then "Use this checkpoint".
             </p>
+            <button type="button" className="mt-2 rounded-xl border border-[var(--border)] px-3 py-1.5 text-sm"
+              onClick={() => setMobileTab("models")}>
+              Browse models
+            </button>
           </div>
           <LoraEditor loras={form.loras} onChange={(loras) => patch({ loras })}
             family="checkpoint family" max={MAX_LORAS_IMAGE} />
-          <p className="text-xs text-[var(--dim)]">
-            VAE / Embedding / ControlNet are website-only — the API has no inputs for them, so they are not faked here.
-          </p>
         </Section>
       )}
 
@@ -3084,6 +3388,21 @@ export function App() {
           {tool.name === "community_img2img" && (
             <SliderRow label="Denoising Strength" hint="0.1 keeps the source almost unchanged, 1.0 redraws it fully. 0.65 is the reference default."
               value={form.denoise} min={0.1} max={1} step={0.01} onChange={(v) => patch({ denoise: v })} />
+          )}
+          {tool.name === "community_inpaint" && (
+            <>
+              <SliderRow label="Denoising Strength" hint="0.1 keeps the source almost unchanged, 1.0 redraws the masked area fully. Default 0.75."
+                value={form.denoise} min={0.1} max={1} step={0.01} onChange={(v) => patch({ denoise: v })} />
+              <SliderRow label="Mask Blur" hint="Feathering of the mask edge, 1–64 (default 4). 0 is only allowed on MOSS-Image; Qwen-Image-2.1 rejects maskBlur entirely."
+                value={form.maskBlur} min={0} max={64} step={1} onChange={(v) => patch({ maskBlur: v })} />
+              {maskError && <p role="alert" className="text-xs text-red-300">{maskError}</p>}
+            </>
+          )}
+          {tool.name === "community_image_edit" && (
+            <SelectRow label="Aspect ratio" hint="Explicit ratios are supported on FLUX.2 Klein only. Qwen-Image-2.1 and FLUX.3-Image-Klein keep Image 1's aspect ratio — leave this on auto and pick a size budget below."
+              value={COMMUNITY_ASPECTS.includes(form.aspect) ? form.aspect : "auto"}
+              values={COMMUNITY_ASPECTS}
+              onChange={(v) => patch({ aspect: v })} />
           )}
           {tool.name === "community_image_edit" ? (
             <div>
@@ -3099,9 +3418,22 @@ export function App() {
                   </button>
                 ))}
               </div>
-              <p className="mt-1 text-xs text-[var(--dim)]">FLUX.3-Image-Klein checkpoints lock sampler euler / scheduler simple — the quote rejects other values.</p>
+              <p className="mt-1 text-xs text-[var(--dim)]">FLUX.3-Image-Klein checkpoints lock sampler euler / scheduler simple — the quote rejects other values. FLUX.2 Klein takes 1–3 unique images with fixed denoise 1 (Distilled: 4 steps / CFG 1 / no negative; Base: 20 steps / CFG 3.5).</p>
             </div>
-          ) : sizeRows}
+          ) : (
+            <>
+              {(tool.name === "community_text2image" || tool.name === "community_img2img" || tool.name === "community_inpaint") && (
+                <SelectRow label="Aspect ratio" hint="A set ratio replaces Width/Height (they are ignored). 'auto' keeps the Width/Height below — on img2img/inpaint, auto follows the source image."
+                  value={COMMUNITY_ASPECTS.includes(form.aspect) ? form.aspect : "auto"}
+                  values={COMMUNITY_ASPECTS}
+                  onChange={(v) => patch({ aspect: v })} />
+              )}
+              {sizeRows}
+              {form.aspect && form.aspect !== "auto" && (
+                <p className="text-xs text-[var(--dim)]">Aspect ratio {form.aspect} is set, so Width/Height are ignored — the quote confirms the exact canvas size.</p>
+              )}
+            </>
+          )}
           {tool.name === "community_image_edit"
             ? samplerRows(QWEN_SAMPLERS, COMMUNITY_SCHEDULERS)
             : samplerRows(COMMUNITY_SAMPLERS, COMMUNITY_SCHEDULERS)}
@@ -3112,7 +3444,10 @@ export function App() {
               value={form.cfg} min={1} max={30} step={0.5} onChange={(v) => patch({ cfg: v })} />
           </div>
           {seedRow}
-          {tool.name !== "community_image_edit" && (
+          <p className="text-xs text-[var(--dim)]">
+            Count is set in the prompt bar (1–4 images per generation). Non-VIP entitlement is 2, and Qwen-Image-2.1 / FLUX.3-Image-Klein / USO / HunyuanImage2_1 cap at 1 — the quote rejects more, nothing is spent.
+          </p>
+          {(tool.name === "community_text2image" || tool.name === "community_img2img") && (
             <>
               <button type="button" className="text-sm font-medium" aria-expanded={showAdvanced}
                 onClick={() => setShowAdvanced(!showAdvanced)}>
@@ -3122,9 +3457,22 @@ export function App() {
                 <div className="space-y-3">
                   <SliderRow label="Sampling shift" hint="Model sampling shift for KREA_2 (0–3, default 1.15) / Anima (1–10)."
                     value={form.shift} min={0} max={3} step={0.05} onChange={(v) => patch({ shift: v })} />
-                  <p className="text-xs text-[var(--dim)]">
-                    Clip Skip, ENSD, Upscale, ADetailer and Layer Diffusion are website-only — the API exposes no inputs for them. Upscale has its own tool under Utilities.
-                  </p>
+                  <SliderRow label="Clip Skip" hint="1–12. UNet families only — DiT families reject anything above 1 at quote time."
+                    value={form.clipSkip} min={1} max={12} step={1} onChange={(v) => patch({ clipSkip: v })} />
+                  <div>
+                    <Label hint="Explicit VAE, family-whitelisted (SD 1.5/2.x or SDXL/Illustrious/NoobAI/Pony/Playground/CosXL). An invalid VAE or a DiT/PonyV7 checkpoint is rejected at quote time.">
+                      VAE (sdVae)
+                    </Label>
+                    <input aria-label="VAE" type="text" className="mt-1" placeholder="VAE name (leave empty for the checkpoint default)"
+                      value={form.sdVae} onChange={(e) => patch({ sdVae: e.target.value })} />
+                  </div>
+                  <EmbeddingEditor embeddings={form.embeddings} onChange={(embeddings) => patch({ embeddings })} />
+                  {tool.name === "community_text2image" && (
+                    <HiresFixEditor value={form.hiresFix} onChange={(hiresFix) => patch({ hiresFix })} />
+                  )}
+                  <ADetailerEditor passes={form.adetailer} onChange={(adetailer) => patch({ adetailer })}
+                    isT2I={tool.name === "community_text2image"} />
+                  <ControlNetEditor entries={form.controlnets} onChange={(controlnets) => patch({ controlnets })} refs={refs} />
                 </div>
               )}
             </>
@@ -3225,6 +3573,43 @@ export function App() {
               </p>
             </div>
           )}
+          {h3StepsAdjustable(form) ? (
+            <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
+              <SelectRow label="Sampler" hint="Standard NORMAL 480p/768p only. res_multistep is the default."
+                value={H3_SAMPLERS.includes(form.sampler) ? form.sampler : "res_multistep"}
+                values={H3_SAMPLERS} onChange={(v) => patch({ sampler: v })} />
+              <SelectRow label="Scheduler" hint="Standard NORMAL 480p/768p only. simple is the default."
+                value={H3_SCHEDULERS.includes(form.scheduler) ? form.scheduler : "simple"}
+                values={H3_SCHEDULERS} onChange={(v) => patch({ scheduler: v })} />
+            </div>
+          ) : (
+            <p className="text-xs text-[var(--dim)]">
+              Sampler and scheduler are locked by this fixed recipe — switch to NORMAL 480p/768p to choose (sampler res_multistep / euler / dpmpp_2m / deis / euler_ancestral, scheduler simple / sgm_uniform / beta / normal).
+            </p>
+          )}
+          <div>
+            <Label hint="Optional: switch from the official H3 model to any published self-hosted MiniMax-H3 community / Hybrid checkpoint (64-bit version ID). Standard NORMAL 480p/768p only — fixed recipes reject custom checkpoints. Changing it requires a fresh quote.">
+              Custom checkpoint (optional)
+            </Label>
+            <input aria-label="H3 custom checkpoint model version ID" type="text" inputMode="numeric" className="mt-1"
+              placeholder="Checkpoint version ID (64-bit, digits) — empty = official H3 model"
+              value={form.checkpointId} disabled={!h3StepsAdjustable(form)}
+              onChange={(e) => patch({ checkpointId: e.target.value.replace(/[^\d]/g, "") })} />
+            <input aria-label="H3 custom checkpoint model file ID" type="text" inputMode="numeric" className="mt-2"
+              placeholder="Model file ID (only for multi-file checkpoints)"
+              value={form.checkpointModelFileId} disabled={!h3StepsAdjustable(form)}
+              onChange={(e) => patch({ checkpointModelFileId: e.target.value.replace(/[^\d]/g, "") })} />
+            {form.checkpointId && !h3StepsAdjustable(form) && (
+              <p role="alert" className="mt-1 text-xs text-amber-300">
+                Checkpoint {form.checkpointId} is saved for this mode but not compatible with {form.mode}{form.resolution === "1080p" ? " 1080p" : ""} — fixed recipes reject custom checkpoints. It stays saved (nothing is cleared); switch to NORMAL 480p/768p to use it.
+              </p>
+            )}
+            {h3StepsAdjustable(form) && (
+              <p className="mt-1 text-xs text-[var(--dim)]">
+                Leave empty for the official H3 model. Or pick a Hybrid checkpoint in the Models tab.
+              </p>
+            )}
+          </div>
           <LoraEditor loras={form.loras} onChange={(loras) => patch({ loras })}
             family="MiniMax H3 style" max={MAX_LORAS_VIDEO} />
         </Section>
@@ -3329,6 +3714,19 @@ export function App() {
                   <button type="button" className="rounded-lg bg-[var(--surface3)] px-3 py-1.5"
                     onClick={() => jobMut.mutate({ kind: "cancel", id: j.id })}>Cancel</button>
                 )}
+                {j.status === "running" && j.taskId && (
+                  <button type="button" className="rounded-lg bg-[var(--surface3)] px-3 py-1.5"
+                    title="Cancel the TensorArt task itself — refunds pre-charged credits if it was still queued. Idempotent: safe to tap again."
+                    onClick={() => void (async () => {
+                      try {
+                        await api.cancelJobTask({ taskId: j.taskId! });
+                        setNotice(`Cancel requested for task ${j.taskId} — credits refund if it was still queued. The result appears under Recent tasks.`);
+                        invalidate();
+                      } catch (e) { fail(e); }
+                    })()}>
+                    Cancel task (refund)
+                  </button>
+                )}
                 <button type="button" aria-label={`Delete job ${j.id}`} className="rounded-lg bg-[var(--surface3)] px-3 py-1.5 text-[var(--dim)]"
                   onClick={() => jobMut.mutate({ kind: "delete", id: j.id })}><Trash2 size={14} /></button>
               </div>
@@ -3336,6 +3734,52 @@ export function App() {
           ))}
         </Section>
       )}
+      <Section title="Recent tasks" right={(
+        <button type="button" className="text-sm font-medium text-[var(--accent2)]"
+          onClick={() => void (async () => {
+            try { await api.listTasks({ limit: 20 }); invalidate(); }
+            catch (e) { fail(e); }
+          })}>
+          Refresh
+        </button>
+      )}>
+        {data?.cancelTaskResult && (
+          <p role="status" className="text-sm">
+            Last cancel: task {data.cancelTaskResult.taskId} — {data.cancelTaskResult.status}
+            {data.cancelTaskResult.alreadyCanceled ? " (already canceled)" : ""}
+            {data.cancelTaskResult.creditsRefunded ? " · credits refunded" : ""}
+            {" · "}{fmtDate(data.cancelTaskResult.updatedAt)}
+          </p>
+        )}
+        {data?.listTasksResult ? (
+          data.listTasksResult.tasks.length === 0 ? (
+            <p className="text-sm text-[var(--dim)]">No recent OpenAPI tasks found. Tap Refresh to load them (read-only, 0 credits).</p>
+          ) : (
+            <div className="space-y-2">
+              {(data.listTasksResult.tasks as RecentTask[]).map((t, i) => (
+                <div key={t.taskId ?? i} className="rounded-xl bg-[var(--surface2)] p-3 text-sm">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">{t.toolName ?? t.tool ?? "Task"}</span>
+                    <span className="rounded-full bg-[var(--surface3)] px-2 py-0.5 text-xs">{t.status ?? "—"}</span>
+                    {t.credits != null && <span className="text-xs text-[var(--dim)]">{fmtCredits(Number(t.credits))} credits charged</span>}
+                    {t.createdAtMs != null && <span className="text-xs text-[var(--dim)]">{fmtDate(new Date(Number(t.createdAtMs)).toISOString())}</span>}
+                  </div>
+                  <p className="mt-1 break-all font-mono text-xs text-[var(--dim)]">{t.taskId}</p>
+                  {t.failMessage && <p className="mt-1 text-red-300">{t.failCode ? `${t.failCode}: ` : ""}{t.failMessage}</p>}
+                  {t.moderationStatus && t.moderationStatus !== "PASSED" && (
+                    <p className="mt-1 text-amber-300">Moderation: {t.moderationStatus} — outputs are withheld until review passes.</p>
+                  )}
+                </div>
+              ))}
+              {data.listTasksResult.hasMore && (
+                <p className="text-xs text-[var(--dim)]">More tasks exist — filter by tool or status in a future refresh.</p>
+              )}
+            </div>
+          )
+        ) : (
+          <p className="text-sm text-[var(--dim)]">Tap Refresh to load recent OpenAPI tasks (read-only, 0 credits).</p>
+        )}
+      </Section>
       <p className="px-1 pb-2 text-center text-xs text-[var(--dim)]">Computing services provided by TensorArt API</p>
     </div>
   );
@@ -3364,15 +3808,21 @@ export function App() {
   const outputDetails = (o: Output) => (
     <div className="hidden px-2.5 pt-2 lg:block">
       <span className="block text-xs leading-snug text-white/80">
-        {o.toolLabel}{o.credits != null ? ` · ${fmtCredits(o.credits)} cr` : ""} · {fmtDate(o.createdAt)}{pngMetaOf(o)?.hasGenerationData ? " · PNG metadata" : ""}{importedMeta(o) ? <span className="hidden lg:inline"> · Imported history</span> : null}
+        {o.toolLabel}{o.credits != null ? ` · ${fmtCredits(o.credits)} cr` : ""} · {fmtDate(o.createdAt)}{pngMetaOf(o)?.hasGenerationData ? " · PNG metadata" : ""}{importedMeta(o) ? <span className="hidden lg:inline"> · Imported history</span> : null}{o.moderationStatus && o.moderationStatus !== "PASSED" ? ` · ${o.moderationStatus === "BLOCKED" ? "Blocked" : "Under review"}` : ""}
       </span>
     </div>
   );
 
   const outputActions = (o: Output) => (
     <div className="flex items-center gap-0.5 px-1 pb-1">
-      <button type="button" aria-label={`Download ${o.filename}`} className="flex h-10 min-w-0 flex-1 items-center justify-center rounded-lg hover:bg-white/15"
-        onClick={() => void downloadOutput(o)}><TaDownload size={16} /></button>
+      {moderationHeld(o) ? (
+        <span className="flex h-10 min-w-0 flex-1 items-center justify-center rounded-lg text-xs text-amber-300">
+          {o.moderationStatus === "BLOCKED" ? "Blocked" : "Under review"}
+        </span>
+      ) : (
+        <button type="button" aria-label={`Download ${o.filename}`} className="flex h-10 min-w-0 flex-1 items-center justify-center rounded-lg hover:bg-white/15"
+          onClick={() => void downloadOutput(o)}><TaDownload size={16} /></button>
+      )}
       {o.kind === "image" && !manage && viewButton(o,
         "flex h-10 min-w-0 flex-1 items-center justify-center rounded-lg hover:bg-white/15")}
       <button type="button" aria-label={`${o.starred ? "Unstar" : "Star"} ${o.filename}`} className="flex h-10 min-w-0 flex-1 items-center justify-center rounded-lg hover:bg-white/15"
@@ -3437,7 +3887,7 @@ export function App() {
   const promptWrap = (
     <div ref={promptRef}
       style={{ "--prompt-spacer": `${promptSpacer}px` } as CSSProperties}
-      className={`order-3 min-w-0 scroll-mt-3 px-3 pt-2 lg:sticky lg:top-0 lg:z-30 lg:mb-[var(--prompt-spacer,0px)] lg:bg-[var(--bg)] lg:pb-3 lg:pt-3 ${mobileTab === "gallery" ? "hidden" : ""} ${workspaceHidden || promptHidden ? "lg:hidden" : "lg:block"}`}>
+      className={`order-3 min-w-0 scroll-mt-3 px-3 pt-2 lg:sticky lg:top-0 lg:z-30 lg:mb-[var(--prompt-spacer,0px)] lg:bg-[var(--bg)] lg:pb-3 lg:pt-3 ${mobileTab === "gallery" || mobileTab === "models" ? "hidden" : ""} ${workspaceHidden || promptHidden ? "lg:hidden" : "lg:block"}`}>
       {/* Auto-collapsed on scroll (desktop): single-line bar — truncated
           prompt, image count, Generate. Tap the prompt to expand again. */}
       {promptAutoCollapsed && (
@@ -3460,7 +3910,7 @@ export function App() {
   );
 
   const gallery = (
-    <div ref={galleryRef} className={`order-5 min-w-0 scroll-mt-3 px-3 pb-24 pt-3 lg:pb-20 ${workspaceHidden ? "lg:pt-16" : ""} ${mobileTab === "workspace" ? "hidden lg:block" : ""}`}>
+    <div ref={galleryRef} className={`order-5 min-w-0 scroll-mt-3 px-3 pb-24 pt-3 lg:pb-20 ${workspaceHidden ? "lg:pt-16" : ""} ${mobileTab === "workspace" || mobileTab === "models" ? "hidden lg:block" : ""}`}>
       {/* Tidy toolbar: main controls only in the row — kind tabs,
           starred, list/grid, search, Filter. Everything else is grouped
           into View (desktop collapse scopes) and More (manage, reload,
@@ -3809,11 +4259,13 @@ export function App() {
             onClick={() => setSelected(new Set())}>Clear</button>
           <button type="button" disabled={!selected.size} className="min-h-10 rounded-lg bg-[var(--surface3)] px-3 py-2 text-sm disabled:opacity-40"
             onClick={async () => {
-              for (const o of outputs.filter((x) => selected.has(x.id))) {
+              const targets = outputs.filter((x) => selected.has(x.id) && !moderationHeld(x));
+              const skipped = selected.size - targets.length;
+              for (const o of targets) {
                 await downloadOutput(o);
                 await new Promise((r) => setTimeout(r, 350));
               }
-              setNotice(`Downloaded ${selected.size} file(s).`);
+              setNotice(`Downloaded ${targets.length} file(s).${skipped > 0 ? ` ${skipped} skipped (under review / blocked — no file to download).` : ""}`);
             }}><TaDownload size={14} className="mr-1 inline" />Download</button>
           <button type="button" disabled={!selected.size} className="min-h-10 rounded-lg bg-[var(--surface3)] px-3 py-2 text-sm disabled:opacity-40"
             onClick={() => starMut.mutate({ ids: [...selected], starred: true })}>
@@ -3941,8 +4393,14 @@ export function App() {
                 </div>
                 {o.kind === "image" && !manage && viewButton(o,
                   "hidden self-start rounded-lg p-2 hover:bg-[var(--surface3)] lg:order-4 lg:block")}
-                <button type="button" aria-label={`Download ${o.filename}`} className="hidden self-start rounded-lg p-2 hover:bg-[var(--surface3)] lg:order-4 lg:block"
-                  onClick={() => void downloadOutput(o)}><TaDownload size={16} /></button>
+                {moderationHeld(o) ? (
+                  <span className="hidden self-start rounded-lg p-2 text-xs text-amber-300 lg:order-4 lg:block">
+                    {o.moderationStatus === "BLOCKED" ? "Blocked" : "Under review"}
+                  </span>
+                ) : (
+                  <button type="button" aria-label={`Download ${o.filename}`} className="hidden self-start rounded-lg p-2 hover:bg-[var(--surface3)] lg:order-4 lg:block"
+                    onClick={() => void downloadOutput(o)}><TaDownload size={16} /></button>
+                )}
                 <button type="button" aria-label={`${o.starred ? "Unstar" : "Star"} ${o.filename}`} className="hidden self-start rounded-lg p-2 hover:bg-[var(--surface3)] lg:order-4 lg:block"
                   onClick={() => starMut.mutate({ ids: [o.id], starred: !o.starred })}>
                   <TaStar size={16} className={o.starred ? "text-amber-400" : ""} /></button>
@@ -4021,6 +4479,7 @@ export function App() {
         {([
           ["workspace", "Workspace", TaSparkle],
           ["gallery", "Gallery", TaGrid],
+          ["models", "Models", Search],
         ] as const).map(([tab, label, Icon]) => (
           <button key={tab} type="button" role="tab" aria-selected={mobileTab === tab}
             className={`flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full px-3 py-3 text-base ${
@@ -4283,9 +4742,15 @@ export function App() {
                   <h2 className="min-w-0 flex-1 truncate text-base font-semibold">{modeTitle}</h2>
                   {o.kind === "image" && viewButton(o,
                     "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--dim)] hover:bg-[var(--surface3)] hover:text-[var(--text)]")}
-                  <button type="button" aria-label={`Download ${o.filename}`} title="Download original"
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--dim)] hover:bg-[var(--surface3)] hover:text-[var(--text)]"
-                    onClick={() => void downloadOutput(o)}><TaDownload size={17} /></button>
+                  {moderationHeld(o) ? (
+                    <span className="flex h-10 shrink-0 items-center rounded-lg px-2 text-xs text-amber-300" title="No file to download — the API withheld this output.">
+                      {o.moderationStatus === "BLOCKED" ? "Blocked — no download" : "Under review — no download yet"}
+                    </span>
+                  ) : (
+                    <button type="button" aria-label={`Download ${o.filename}`} title="Download original"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--dim)] hover:bg-[var(--surface3)] hover:text-[var(--text)]"
+                      onClick={() => void downloadOutput(o)}><TaDownload size={17} /></button>
+                  )}
                   <button type="button" aria-label="Close details" title="Close"
                     className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--dim)] hover:bg-[var(--surface3)] hover:text-[var(--text)]"
                     onClick={() => setListCardId(null)}><TaClose size={17} /></button>
@@ -4455,6 +4920,48 @@ export function App() {
         <div ref={galleryColRef} className="contents lg:flex lg:min-h-0 lg:min-w-0 lg:flex-col lg:overflow-y-auto lg:overscroll-contain lg:[overflow-anchor:none]">
           {promptWrap}
           {gallery}
+          {/* Models tab — mobile & desktop: same column as gallery */}
+          {mobileTab === "models" && (
+            <div className="order-6 min-w-0">
+              <ModelsTab
+                site={site}
+                activeModeId={tool.name}
+                activeModeCheckpointId={form.checkpointId}
+                activeModeLoraIds={form.loras.map((l) => l.modelId).filter(Boolean)}
+                activeModeEmbeddingIds={form.embeddings.map((e) => e.modelId).filter(Boolean)}
+                onUseCheckpoint={(modelId, modelFileId, kind, name) => {
+                  if (kind === "lora") {
+                    const max = tool.variant === "h3" ? MAX_LORAS_VIDEO : MAX_LORAS_IMAGE;
+                    if (form.loras.some((l) => l.modelId === modelId)) {
+                      setNotice(`LoRA ${name || modelId} is already in this mode's LoRA list.`);
+                    } else if (form.loras.length >= max) {
+                      setNotice(`LoRA list is full (${max} max for this mode) — remove one first. Nothing was added.`);
+                    } else {
+                      patch({ loras: [...form.loras, { modelId, name: name || "", weight: 0.8, modelFileId: modelFileId ?? undefined }] });
+                      setNotice(`LoRA ${name || modelId} added to ${tool.label} (slot ${form.loras.length + 1}/${max}). Re-quote before generating.`);
+                    }
+                  } else if (kind === "embedding") {
+                    if (form.embeddings.some((e) => e.modelId === modelId)) {
+                      setNotice(`Embedding ${name || modelId} is already in this mode's embedding list.`);
+                    } else if (form.embeddings.length >= 6) {
+                      setNotice("Embedding list is full (6 max) — remove one first. Nothing was added.");
+                    } else {
+                      patch({ embeddings: [...form.embeddings, { modelId, modelFileId: modelFileId ?? undefined }] });
+                      setNotice(`Embedding ${name || modelId} added to ${tool.label}. Re-quote before generating.`);
+                    }
+                  } else {
+                    patch({
+                      checkpointId: modelId,
+                      checkpointModelFileId: modelFileId ?? "",
+                      checkpointName: name || form.checkpointName,
+                    });
+                    setNotice(`Checkpoint ${name || modelId} selected for ${tool.label}. Re-quote before generating — the quote confirms the resolved checkpoint.`);
+                  }
+                  setMobileTab("workspace");
+                }}
+              />
+            </div>
+          )}
         </div>
       </div>
 
@@ -4472,7 +4979,7 @@ export function App() {
 
       {/* Mobile: Generate pinned to the bottom, credit cost always visible.
           Page has pb-32 above so this bar never covers content. */}
-      <div className={`fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)]/95 px-3 pt-2 pb-safe backdrop-blur lg:hidden ${mobileTab === "gallery" ? "hidden" : ""}`}>
+      <div className={`fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)]/95 px-3 pt-2 pb-safe backdrop-blur lg:hidden ${mobileTab === "gallery" || mobileTab === "models" ? "hidden" : ""}`}>
         {notice && (
           <p role="status" className="mb-2 line-clamp-3 rounded-lg bg-[var(--surface2)] px-3 py-2 text-sm">{notice}</p>
         )}
@@ -4866,8 +5373,14 @@ export function App() {
             {lightbox.kind === "image" && viewButton(lightbox,
               "flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-[var(--surface3)] px-2 py-2.5 text-sm font-medium",
               "View full screen")}
-            <button type="button" className="min-h-11 rounded-xl bg-[var(--surface3)] px-2 py-2.5 text-sm font-medium"
-              onClick={() => void downloadOutput(lightbox)}><TaDownload size={15} className="mr-1 inline" />Download</button>
+            {moderationHeld(lightbox) ? (
+              <span className="flex min-h-11 items-center justify-center rounded-xl bg-[var(--surface3)] px-2 py-2.5 text-sm text-amber-300">
+                {lightbox.moderationStatus === "BLOCKED" ? "Blocked — no download" : "Under review — no download yet"}
+              </span>
+            ) : (
+              <button type="button" className="min-h-11 rounded-xl bg-[var(--surface3)] px-2 py-2.5 text-sm font-medium"
+                onClick={() => void downloadOutput(lightbox)}><TaDownload size={15} className="mr-1 inline" />Download</button>
+            )}
             <button type="button" className="min-h-11 rounded-xl bg-[var(--surface3)] px-2 py-2.5 text-sm font-medium"
               onClick={() => starMut.mutate({ ids: [lightbox.id], starred: !lightbox.starred })}>
               <TaStar size={15} className={`mr-1 inline ${lightbox.starred ? "text-amber-400" : ""}`} />

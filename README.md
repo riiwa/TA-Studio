@@ -20,19 +20,57 @@ LoRAs, prompts and settings.
   quote-first, upload, create, poll, gallery) is plain readable
   JavaScript in one file.
 
-Both versions cover the same 36 tools with the same defaults, and both
+Both versions cover the same 37 tools with the same defaults, and both
 are plain: no presets, no seeded history, no bundled prompts.
 
 ## What it does
 
-- **36 TensorArt / TensorHub / Tusi OpenAPI tools** — Text2Img, Img2Img, Edit, Video and
+- **37 TensorArt / TensorHub / Tusi OpenAPI tools** — Text2Img, Img2Img, Edit, Video and
   Utilities, including community checkpoints by version ID, community
-  checkpoint image editing (1–10 images, Qwen-Image-2.1 / FLUX.3-Image-Klein),
+  checkpoint image editing (1–10 images, Qwen-Image-2.1 / FLUX.3-Image-Klein /
+  FLUX.2 Klein 4B/9B) and community inpaint (mask-guided, source + mask),
   Qwen-Image 2.1 (standard + Turbo, text-to-image and 1–10 image editing), Krea 2,
   MOSS-Image, Z-Image, Illustrious, Nano Banana 2, Wan 2.2 / 2.5 / 2.7,
-  LTX 2.3, MiniMax-H3 (text / image / reference to video), background
+  LTX 2.3, MiniMax-H3 (text / image / reference to video, with community
+  checkpoints and sampler/scheduler choice in Standard mode), background
   remover, upscaler, outpainting, live wallpaper, old-photo restore and
   watermark removal.
+- **Models tab — search community models** (read-only, 0 credits).
+  Search published Checkpoints, LoRAs, Embeddings and MiniMax-H3 Hybrid
+  models with type / sort filters, inspect trigger words, author
+  suggested parameters, usable files and compatible LoRA families, then
+  "Use this checkpoint" — checkpoints go to the mode's checkpoint field,
+  LoRAs to its LoRA list, embeddings to its embeddings list (with
+  duplicate guards and per-mode caps). A model that needs an explicit
+  file ID fills `checkpointModelFileId` / `modelFileId` automatically.
+- **A custom checkpoint per mode.** Every mode that supports one has its
+  own checkpoint field, kept separately per mode and per site: community
+  T2I / Img2Img / Edit / Inpaint take any published checkpoint, and all
+  three MiniMax-H3 video tools take a community / Hybrid checkpoint in
+  Standard mode (NORMAL, 480p/768p) — fixed recipes (FAST, PIKA_FLEX,
+  1080p) reject custom checkpoints, and the Studio says so instead of
+  sending one. A checkpoint saved for a mode that currently cannot use
+  it is flagged, never silently cleared.
+- **Community controls** — aspect ratio presets (plus `auto`) and batch
+  count (1–4) on community modes, and the open-source advanced controls
+  on T2I / Img2Img: Clip Skip, whitelisted VAE, embeddings, Hires.fix
+  (T2I only), ADetailer (1–2 passes) and ControlNet (from an attached
+  reference image). Values are validated with named errors and never
+  silently clamped or dropped — incompatible combinations are rejected
+  at quote time with the reason shown.
+- **MiniMax-H3 Standard controls** — in NORMAL 480p/768p, sampler
+  (res_multistep / euler / dpmpp_2m / deis / euler_ancestral) and
+  scheduler (simple / sgm_uniform / beta / normal) pickers, plus the
+  custom checkpoint above. Fixed recipes lock their internal sampling
+  and the pickers are hidden with the reason.
+- **Task control** — cancel a queued TensorArt task from a running job
+  (refunds pre-charged credits, idempotent), a Recent tasks list
+  (read-only, 0 credits), and enriched result metadata on every output:
+  credits actually charged, per-output seed / size / mime type /
+  moderation status, fail code and message, task created/finished
+  times. Outputs under review or blocked have no download link — the
+  API withholds their file, and the Studio shows "Under review" /
+  "Blocked" instead.
 - **Three sites, one catalog.** The header pill switches between
   TensorArt, TensorHub and Tusi (key prefix decides the site and the
   endpoint; a key only works on its own site). The pill shows the active
@@ -146,9 +184,11 @@ and server-side storage. The API flow is identical:
 ## Project layout
 
 ```
-static/ta-studio.html   Static version — single self-contained file, all 36 tools
+static/ta-studio.html   Static version — single self-contained file, all 37 tools
 static/test-static.mjs   Node tests for the static version (script compiles,
-                         36 tools, PNG parser, IndexedDB wiring, site pill,
+                         37 tools, Models tab, per-mode checkpoints, H3
+                         sampler/scheduler, inpaint + mask validation,
+                         cancel/list, PNG parser, IndexedDB wiring, site pill,
                          balance helpers, no secrets);
                          run with `node static/test-static.mjs` (also
                          runnable in a GitHub Codespace). A GitHub Actions
@@ -157,7 +197,7 @@ static/test-static.mjs   Node tests for the static version (script compiles,
                          used here — GitHub refuses workflow files from a
                          token without the `workflow` scope — so add that
                          file via the GitHub web UI if you want CI.
-client/src/        React app (App.tsx, tools.ts — the 36-tool catalog, viewer)
+client/src/        React app (App.tsx, tools.ts — the 37-tool catalog, viewer, ModelsTab.tsx)
 client/src/assets/ TA logo SVG
 server/src/        actions.ts (all Studio actions; HISTORY array seeds imports), schema.ts, pngMetadata.ts
 drizzle/           SQLite migrations (jobs, outputs, recipes, kv)
@@ -182,8 +222,9 @@ icon.webp          Space icon (artist palette)
   entitlement error plainly instead of hard-capping.
 - Tool list and defaults follow
   [Tensor-Art/tensorart-skills](https://github.com/Tensor-Art/tensorart-skills)
-  (`tensorart-generate`, commit `7f9c35c`, REQ-273, 2026-12-29) and the
-  live `tool/list` catalog (36 tools).
+  (`tensorart-generate`, commit `b2165a0`, v1.3, 2027-01-01) and the
+  live `tool/list` catalog (37 tools, verified live on TensorArt and
+  TensorHub 2027-01-01; Tusi unverified — no Tusi key registered).
 
 ## License
 

@@ -781,6 +781,14 @@ export const Actions = {
         filename: z.string(), contentType: z.string(),
         sizeBytes: z.number(), prompt: z.string(), toolName: z.string(),
         toolLabel: z.string(), formJson: z.string(), credits: z.number().nullable(),
+        // Rich result metadata (v1.3) — null until a finished task reports them.
+        actualCredits: z.number().nullable(),
+        failCode: z.string().nullable(), failSubCode: z.string().nullable(),
+        failMessage: z.string().nullable(),
+        createdAtMs: z.number().nullable(), finishedAtMs: z.number().nullable(),
+        requestedDurationSeconds: z.number().nullable(),
+        seed: z.string().nullable(), width: z.number().nullable(), height: z.number().nullable(),
+        mimeType: z.string().nullable(), moderationStatus: z.string().nullable(),
         starred: z.boolean(), folderId: z.number().nullable(), createdAt: z.string(),
       })),
       jobs: z.array(z.object({
@@ -809,6 +817,30 @@ export const Actions = {
         deletedCount: z.number(),
         missing: z.array(z.string()), checkedAt: z.string().nullable(),
       }),
+      searchModelsResult: z.object({
+        models: z.array(z.unknown()),
+        nextCursor: z.string(),
+        hasMore: z.boolean(),
+        totalCount: z.string(),
+        updatedAt: z.string(),
+      }).nullable(),
+      modelDetailResult: z.object({
+        model: z.unknown(),
+        updatedAt: z.string(),
+      }).nullable(),
+      listTasksResult: z.object({
+        tasks: z.array(z.unknown()),
+        nextCursor: z.string(),
+        hasMore: z.boolean(),
+        updatedAt: z.string(),
+      }).nullable(),
+      cancelTaskResult: z.object({
+        taskId: z.string(),
+        status: z.string(),
+        alreadyCanceled: z.boolean(),
+        creditsRefunded: z.boolean(),
+        updatedAt: z.string(),
+      }).nullable(),
     }),
     async handler(ctx) {
       const db = ctx.db<typeof schema>();
@@ -818,6 +850,12 @@ export const Actions = {
         db.select().from(schema.jobs).orderBy(desc(schema.jobs.id)).limit(100),
         db.select().from(schema.recipes).orderBy(desc(schema.recipes.id)),
         db.select().from(schema.kv).where(eq(schema.kv.key, "connection")),
+      ]);
+      const [searchModelsRows, modelDetailRows, listTasksRows, cancelTaskRows] = await Promise.all([
+        db.select().from(schema.kv).where(eq(schema.kv.key, "search-models-result")),
+        db.select().from(schema.kv).where(eq(schema.kv.key, "model-detail-result")),
+        db.select().from(schema.kv).where(eq(schema.kv.key, "list-tasks-result")),
+        db.select().from(schema.kv).where(eq(schema.kv.key, "cancel-task-result")),
       ]);
       let connection: { toolCount: number; costs: { name: string; cost: number | null }[]; checkedAt: string } | null = null;
       if (connRows[0]) {
@@ -845,6 +883,34 @@ export const Actions = {
       );
       const deletedCount = HISTORY.filter((h) => deletedKeys.has(h.key)
         && !outputRows.some((o) => importedKeyOf(o) === h.key)).length;
+      let searchModelsResult: { models: unknown[]; nextCursor: string; hasMore: boolean; totalCount: string; updatedAt: string } | null = null;
+      if (searchModelsRows[0]) {
+        try {
+          const parsed = JSON.parse(searchModelsRows[0].value) as { models: unknown[]; nextCursor: string; hasMore: boolean; totalCount: string };
+          searchModelsResult = { ...parsed, updatedAt: searchModelsRows[0].updatedAt.toISOString() };
+        } catch { /* ignore */ }
+      }
+      let modelDetailResult: { model: unknown; updatedAt: string } | null = null;
+      if (modelDetailRows[0]) {
+        try {
+          const parsed = JSON.parse(modelDetailRows[0].value) as { model: unknown };
+          modelDetailResult = { ...parsed, updatedAt: modelDetailRows[0].updatedAt.toISOString() };
+        } catch { /* ignore */ }
+      }
+      let listTasksResult: { tasks: unknown[]; nextCursor: string; hasMore: boolean; updatedAt: string } | null = null;
+      if (listTasksRows[0]) {
+        try {
+          const parsed = JSON.parse(listTasksRows[0].value) as { tasks: unknown[]; nextCursor: string; hasMore: boolean };
+          listTasksResult = { ...parsed, updatedAt: listTasksRows[0].updatedAt.toISOString() };
+        } catch { /* ignore */ }
+      }
+      let cancelTaskResult: { taskId: string; status: string; alreadyCanceled: boolean; creditsRefunded: boolean; updatedAt: string } | null = null;
+      if (cancelTaskRows[0]) {
+        try {
+          const parsed = JSON.parse(cancelTaskRows[0].value) as { taskId: string; status: string; alreadyCanceled: boolean; creditsRefunded: boolean };
+          cancelTaskResult = { ...parsed, updatedAt: cancelTaskRows[0].updatedAt.toISOString() };
+        } catch { /* ignore */ }
+      }
       return {
         history: { importedCount, total: HISTORY.length, deletedCount, missing: historyMissing, checkedAt: historyCheckedAt },
         folders: folderRows.map((f) => ({ id: f.id, name: f.name, count: counts.get(f.id) ?? 0 })),
@@ -857,6 +923,11 @@ export const Actions = {
           filename: o.filename, contentType: o.contentType, sizeBytes: o.sizeBytes,
           prompt: o.prompt, toolName: o.toolName, toolLabel: o.toolLabel,
           formJson: o.formJson, credits: o.credits, starred: o.starred === 1,
+          actualCredits: o.actualCredits, failCode: o.failCode, failSubCode: o.failSubCode,
+          failMessage: o.failMessage, createdAtMs: o.createdAtMs, finishedAtMs: o.finishedAtMs,
+          requestedDurationSeconds: o.requestedDurationSeconds,
+          seed: o.seed, width: o.width, height: o.height, mimeType: o.mimeType,
+          moderationStatus: o.moderationStatus,
           folderId: o.folderId, createdAt: o.createdAt.toISOString(),
         }))),
         jobs: jobRows.map((j) => ({
@@ -874,6 +945,10 @@ export const Actions = {
         logo: await logoOut(ctx, await loadLogo(ctx)),
         balances: await loadBalances(ctx),
         lastConfig: await loadLastConfig(ctx),
+        searchModelsResult,
+        modelDetailResult,
+        listTasksResult,
+        cancelTaskResult,
       };
     },
   }),
@@ -1206,14 +1281,26 @@ export const Actions = {
   }),
 
   saveJobResult: defineAction({
-    description: "Saves finished TensorArt outputs into the gallery.",
+    description: "Saves finished TensorArt outputs into the gallery with rich result metadata.",
     request: z.object({
       jobId: z.number().int().positive(),
       taskId: z.string().max(100).optional(),
+      actualCredits: z.number().nonnegative().optional(),
+      failCode: z.string().max(100).nullable().optional(),
+      failSubCode: z.string().max(100).nullable().optional(),
+      failMessage: z.string().max(2000).nullable().optional(),
+      createdAtMs: z.number().int().nonnegative().nullable().optional(),
+      finishedAtMs: z.number().int().nonnegative().nullable().optional(),
+      requestedDurationSeconds: z.number().int().nonnegative().nullable().optional(),
       outputs: z.array(z.object({
         filename: z.string().min(1).max(200),
         contentType: z.string().min(1).max(100),
         dataBase64: z.string().max(200_000_000),
+        seed: z.string().max(40).nullable().optional(),
+        width: z.number().int().positive().nullable().optional(),
+        height: z.number().int().positive().nullable().optional(),
+        mimeType: z.string().max(100).nullable().optional(),
+        moderationStatus: z.enum(["PASSED", "REVIEWING", "BLOCKED"]).nullable().optional(),
       })).min(1).max(20),
     }),
     response: jobSummary,
@@ -1242,6 +1329,19 @@ export const Actions = {
             prompt: job.prompt, toolName: job.toolName, toolLabel: job.toolLabel,
             formJson: job.formJson,
             credits: job.quoteCredits ?? job.estimatedCost,
+            // Rich result metadata (v1.3)
+            actualCredits: args.actualCredits ?? null,
+            failCode: args.failCode ?? null,
+            failSubCode: args.failSubCode ?? null,
+            failMessage: args.failMessage ?? null,
+            createdAtMs: args.createdAtMs ?? null,
+            finishedAtMs: args.finishedAtMs ?? null,
+            requestedDurationSeconds: args.requestedDurationSeconds ?? null,
+            seed: out.seed ?? null,
+            width: out.width ?? null,
+            height: out.height ?? null,
+            mimeType: out.mimeType ?? null,
+            moderationStatus: out.moderationStatus ?? null,
           });
         }
       }
@@ -2261,6 +2361,182 @@ export const Actions = {
         title: typeof state.title === "string" ? state.title : null,
         dataBase64: btoa(bin),
       };
+    },
+  }),
+
+  searchModels: defineAction({
+    description: "Searches published community Checkpoints, LoRAs, Embeddings, and MiniMax-H3 Hybrid models with site-aware filtering (read-only, 0 credits).",
+    request: z.object({
+      query: z.string().max(64).optional(),
+      modelTypes: z.array(z.string().max(40)).max(10).optional(),
+      baseModels: z.array(z.string().max(60)).max(10).optional(),
+      sort: z.string().max(40).optional(),
+      limit: z.number().int().min(1).max(30).optional(),
+      cursor: z.string().max(40).optional(),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const cmdArgs = ["python3", "~/workspace/custom-skills/tensorart-generate/scripts/search_models.py"];
+      if (args.query) cmdArgs.push("--query", args.query);
+      if (args.modelTypes) args.modelTypes.forEach(t => { cmdArgs.push("--type", t); });
+      if (args.baseModels) args.baseModels.forEach(b => { cmdArgs.push("--base-model", b); });
+      if (args.sort) cmdArgs.push("--sort", args.sort);
+      if (args.limit) cmdArgs.push("--limit", String(args.limit));
+      if (args.cursor) cmdArgs.push("--cursor", args.cursor);
+      await ctx.agent.spawnTask(
+        [
+          `TensorArt Studio: search published community models (read-only, 0 credits, site-aware visibility filtering).`,
+          `Run: ${cmdArgs.join(" ")}`,
+          `The script prints one JSON line: {"models": [...], "nextCursor": "...", "hasMore": true, "totalCount": "..."}.`,
+          `Parse that JSON and call artifact action saveSearchModelsResult on slug "tensorart-studio" with the parsed object.`,
+        ].join("\n"),
+        { expectsAction: "saveSearchModelsResult" },
+      );
+      return { ok: true };
+    },
+  }),
+
+  saveSearchModelsResult: defineAction({
+    description: "Saves search models result from the agent.",
+    request: z.object({
+      models: z.array(z.unknown()),
+      nextCursor: z.string(),
+      hasMore: z.boolean(),
+      totalCount: z.string(),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      // Store in kv for the frontend to retrieve
+      const value = JSON.stringify(args);
+      await ctx.db<typeof schema>().insert(schema.kv)
+        .values({ key: "search-models-result", value })
+        .onConflictDoUpdate({ target: schema.kv.key, set: { value, updatedAt: new Date() } });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  getModelDetail: defineAction({
+    description: "Inspects trigger words, author suggest params, usable files, compatible LoRA families & recommended tools for one community model (read-only, 0 credits).",
+    request: z.object({
+      modelId: z.string().regex(/^\d{10,25}$/).optional(),
+      projectId: z.string().regex(/^\d{10,25}$/).optional(),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      if (!args.modelId && !args.projectId) {
+        throw new Error("Either modelId or projectId is required.");
+      }
+      const cmdArgs = ["python3", "~/workspace/custom-skills/tensorart-generate/scripts/get_model_detail.py"];
+      if (args.modelId) cmdArgs.push("--model-id", args.modelId);
+      if (args.projectId) cmdArgs.push("--project-id", args.projectId);
+      await ctx.agent.spawnTask(
+        [
+          `TensorArt Studio: get model detail (read-only, 0 credits).`,
+          `Run: ${cmdArgs.join(" ")}`,
+          `The script prints one JSON line: {"model": {...}}.`,
+          `Parse that JSON and call artifact action saveModelDetailResult on slug "tensorart-studio" with the parsed object.`,
+        ].join("\n"),
+        { expectsAction: "saveModelDetailResult" },
+      );
+      return { ok: true };
+    },
+  }),
+
+  saveModelDetailResult: defineAction({
+    description: "Saves model detail result from the agent.",
+    request: z.object({ model: z.unknown() }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const value = JSON.stringify(args);
+      await ctx.db<typeof schema>().insert(schema.kv)
+        .values({ key: "model-detail-result", value })
+        .onConflictDoUpdate({ target: schema.kv.key, set: { value, updatedAt: new Date() } });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  cancelJobTask: defineAction({
+    description: "Cancels a queued TensorArt task and refunds pre-charged credits (idempotent, read-only if already canceled).",
+    request: z.object({ taskId: z.string().regex(/^\d{10,25}$/) }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      await ctx.agent.spawnTask(
+        [
+          `TensorArt Studio: cancel task ${args.taskId} and refund credits (idempotent if already canceled).`,
+          `Run: python3 ~/workspace/custom-skills/tensorart-generate/scripts/cancel_task.py "${args.taskId}"`,
+          `The script prints one JSON line: {"taskId": "...", "status": "...", "alreadyCanceled": false, "creditsRefunded": true}.`,
+          `Parse that JSON and call artifact action saveCancelTaskResult on slug "tensorart-studio" with the parsed object.`,
+        ].join("\n"),
+        { expectsAction: "saveCancelTaskResult" },
+      );
+      return { ok: true };
+    },
+  }),
+
+  saveCancelTaskResult: defineAction({
+    description: "Saves cancel task result from the agent.",
+    request: z.object({
+      taskId: z.string(),
+      status: z.string(),
+      alreadyCanceled: z.boolean(),
+      creditsRefunded: z.boolean(),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const value = JSON.stringify(args);
+      await ctx.db<typeof schema>().insert(schema.kv)
+        .values({ key: "cancel-task-result", value })
+        .onConflictDoUpdate({ target: schema.kv.key, set: { value, updatedAt: new Date() } });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  listTasks: defineAction({
+    description: "Paginates recent OpenAPI/Skill tasks with optional status/tool-name filtering (read-only, 0 credits).",
+    request: z.object({
+      limit: z.number().int().min(1).max(50).optional(),
+      cursor: z.string().max(40).optional(),
+      status: z.string().max(40).optional(),
+      toolName: z.string().max(80).optional(),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const cmdArgs = ["python3", "~/workspace/custom-skills/tensorart-generate/scripts/list_tasks.py"];
+      if (args.limit) cmdArgs.push("--limit", String(args.limit));
+      if (args.cursor) cmdArgs.push("--cursor", args.cursor);
+      if (args.status) cmdArgs.push("--status", args.status);
+      if (args.toolName) cmdArgs.push("--tool-name", args.toolName);
+      await ctx.agent.spawnTask(
+        [
+          `TensorArt Studio: list recent tasks (read-only, 0 credits).`,
+          `Run: ${cmdArgs.join(" ")}`,
+          `The script prints one JSON line: {"tasks": [...], "nextCursor": "...", "hasMore": true}.`,
+          `Parse that JSON and call artifact action saveListTasksResult on slug "tensorart-studio" with the parsed object.`,
+        ].join("\n"),
+        { expectsAction: "saveListTasksResult" },
+      );
+      return { ok: true };
+    },
+  }),
+
+  saveListTasksResult: defineAction({
+    description: "Saves list tasks result from the agent.",
+    request: z.object({
+      tasks: z.array(z.unknown()),
+      nextCursor: z.string(),
+      hasMore: z.boolean(),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const value = JSON.stringify(args);
+      await ctx.db<typeof schema>().insert(schema.kv)
+        .values({ key: "list-tasks-result", value })
+        .onConflictDoUpdate({ target: schema.kv.key, set: { value, updatedAt: new Date() } });
+      ctx.invalidateQueries();
+      return { ok: true };
     },
   }),
 } satisfies ActionsModule;
